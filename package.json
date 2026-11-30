@@ -1,0 +1,17 @@
+{
+  "name": "flowpay",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24 <25",
+    "pnpm": "12.23.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @flowpay/web dev",
+    "build": "pnpm -r build",
+    "start": "pnpm --filter @flowpay/web start",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
