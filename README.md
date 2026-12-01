@@ -1,13 +1,17 @@
 # FlowPay
 
-企业跨境收付款 SaaS。当前只完成第一阶段工程初始化，前端保留官方默认页面。
+企业跨境收付款 SaaS。当前完成第一阶段工程初始化与基础协作配置，前端保留官方默认页面。
 
 ## 目录与职责
 
 ```text
 flowpay/
+├── .github/
+│   ├── pull_request_template.md # PR 描述模板
+│   └── workflows/ci.yml        # GitHub Actions 基础检查
 ├── apps/
 │   └── web/               # Next.js 前端，使用 src/app 的 App Router
+├── AGENTS.md              # Codex 在本项目的工作约定
 ├── package.json          # 工作区命令、Node.js 版本范围与 pnpm 版本
 ├── pnpm-workspace.yaml   # 工作区包范围及依赖安装设置
 ├── pnpm-lock.yaml        # 整个仓库唯一的依赖锁文件
@@ -58,13 +62,51 @@ pnpm start      # 启动已构建的生产版本，需先执行 pnpm build
 
 模板使用 `next/font/google` 加载 Geist 字体，开发时首次编译及生产构建需要能访问字体服务。未加入状态管理、组件库、ORM 或额外构建编排工具。
 
-Git 仓库已初始化，首次提交留待人工检查后创建。
+M0 基线已提交到 `main`，后续通过独立分支和 PR 迭代。
+
+## 开发协作流程
+
+每轮按「明确任务 → 技术设计 → 功能分支 → 编码与验证 → PR → 审查与 CI → Squash Merge」推进。简单任务可直接在 PR 中说明设计，无需另建文档。
+
+```bash
+git switch main
+git pull --ff-only
+git switch -c feat/m1-merchant-layout
+# 完成改动并运行 pnpm lint、pnpm typecheck、pnpm build。
+# 审查 Diff 后提交、推送，再创建面向 main 的 PR。
+```
+
+- 一个 PR 聚焦一个可审查的任务，提交信息使用 `feat`、`fix`、`refactor`、`test`、`chore`、`docs` 等前缀。
+- PR 描述写清目的、改动、设计取舍、验证结果和风险。相关测试尚未配置或手工验证不适用时如实注明。
+- 自己审查 Diff，使用 Codex 辅助审查，并检查 GitHub CI 结果后再合并。优先使用 Squash Merge。
+- `AGENTS.md` 给 Codex 提供项目约定；PR 模板用于创建 PR 时预填正文，不影响 `git commit`。模板合入默认分支后，后续 PR 才会自动使用；首次添加模板的 PR 手动按模板填写。
+
+### CI 如何运行
+
+`.github/workflows/ci.yml` 在面向 `main` 的 PR 创建或更新时，以及推送到 `main` 后运行，也支持手动触发。
+
+单个 `Quality checks` job 在 Ubuntu 上读取 `.nvmrc` 安装 Node.js，从根 `package.json` 的 `packageManager` 安装 pnpm，然后依次执行：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm build
+```
+
+Action 使用完整提交号固定，并注释对应发布版本；pnpm 缓存按锁文件复用，同一 PR 的新提交会取消旧检查。本阶段不添加尚不存在的测试或部署步骤。
+
+### main 分支保护
+
+仓库所有者可在 GitHub Settings → Branches（或 Rules → Rulesets）要求通过 PR 合并，并将 `Quality checks` 设为必需检查。个人开发将必需批准人数设为 `0`，保留禁止强推和删除主分支的限制。
+
+这些保护属于 GitHub 仓库设置，提交 YAML 本身不会启用保护。功能可用性取决于仓库可见性、GitHub 方案和管理权限；实际是否启用应以 GitHub 设置为准。
 
 ## 第一阶段验证（2026-11-30）
 
 - 开发服务器能够启动，默认首页与编译后的 Tailwind CSS 均返回 HTTP 200。
 - `pnpm typecheck`、`pnpm lint` 和 `pnpm build` 通过。
 - `pnpm install --frozen-lockfile --offline` 在可访问已安装依赖缓存的环境中通过。
-- 只有根目录一个 Git 仓库、一个 workspace 配置和一个锁文件；没有 Git 提交。
+- 只有根目录一个 Git 仓库、一个 workspace 配置和一个锁文件；M0 验收时尚未创建首次提交。
 
 安装时 pnpm 提示官方模板使用的 ESLint `9.39.5` 已弃用。本次保留脚手架的 `^9` 依赖范围；后续应结合 Next.js 官方模板更新评估主版本升级。
