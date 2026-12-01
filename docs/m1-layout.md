@@ -78,8 +78,10 @@ Figma MCP 因 Starter 计划调用额度用尽，未返回设计上下文；本�
 
 交互验收暂未完成：浏览器控制返回 `cgWindowNotFound`，独立预览返回 browser access host unavailable。已请求恢复浏览器窗口；在可用之前，不将刷新、前进后退、视觉布局或滚动验证标记为通过，也没有可交付的本轮页面截图。
 
-## Git 与 CI 前置条件
+## Git 与评审
 
-原目录的未提交技术文档保留在 `/Users/jiachennan/Projects/flowpay`；M1 在独立 worktree `/Users/jiachennan/Projects/flowpay-m1` 的 `feat/m1-merchant-layout` 分支开发，基于当时最新的 `origin/main`。
+统一工作目录为 `/Users/jiachennan/Projects/flowpay`，当前功能分支为 `feat/m1-merchant-layout`。临时的 `flowpay-m1` worktree 已移除，原有三份未提交技术文档已按文件哈希校验后原样恢复。
 
-工程配置 PR #1 尚未合并，用户选择本轮先完成 M1 代码。M1 不复制该 PR 的 `AGENTS.md`、模板和 CI 文件，PR 描述按现有工程分支中的模板填写。若交付时 main 仍未包含工作流，M1 的 GitHub Actions 检查将等待该前置配置，不能标记为已通过；合并工程 PR、更新 M1 分支后再触发检查。
+工程配置 PR #1 已合并，M1 分支已通过合并最新 `origin/main` 同步模板、约定与 CI。后续以 PR #2 最新提交的 Checks 为准，不沿用早期「main 缺少工作流」的状态。
+
+评审顺序、判断标准、评论句式和结论模板见 [前端负责人 PR 评审模板](frontend-pr-review.md)。本轮保持 PR 未合并，浏览器交互验收仍需补齐。
