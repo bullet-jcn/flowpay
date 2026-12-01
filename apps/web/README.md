@@ -1,4 +1,4 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+This is the FlowPay Next.js frontend, bootstrapped with official `create-next-app`.
 
 ## Getting Started
 
@@ -11,11 +11,18 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `src/app/page.tsx`. The page auto-updates as you edit the file.
+The root route redirects to `/dashboard`. Merchant pages live under
+`src/app/(merchant)` and share one layout. The public payment route
+`/pay/[token]` lives under `src/app/(public)` with a separate layout.
 
 See the [repository README](../../README.md) for workspace commands and architecture boundaries.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+This project uses `next/font/google` for Inter and Noto Sans SC. Colors,
+spacing, and typography follow the inspected FlowPay Figma foundations;
+page bodies remain explicit placeholders without business data or actions.
+
+See [M1 layout notes](../../docs/m1-layout.md) for scope, design sources,
+temporary layout values, route verification, and CI prerequisites.
 
 ## Learn More
 
