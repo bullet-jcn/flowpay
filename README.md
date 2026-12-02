@@ -1,6 +1,6 @@
 # FlowPay
 
-企业跨境收付款 SaaS。当前完成第一阶段工程初始化与基础协作配置，前端保留官方默认页面。
+企业跨境收付款 SaaS。M0 项目初始化与基础协作配置已完成；M1 进行中，其中 M1-A 共享 Layout 与路由骨架已完成，下一任务为 M1-B 登录与企业上下文。
 
 ## 目录与职责
 
@@ -19,7 +19,7 @@ flowpay/
 └── .gitignore            # 忽略依赖、构建产物及本地环境变量等
 ```
 
-后续核心业务后端采用独立 Node.js + Express，数据库采用 PostgreSQL。本阶段不创建后端、数据库接入或支付 API；Next.js 承担前端职责。
+核心业务后端采用独立 Node.js + Express，数据库采用 PostgreSQL，计划在 M1-B 开始初始化和接入；当前尚未实现这些部分。Next.js 承担前端职责，不另建核心支付业务 API。
 
 ## 环境与安装
 
@@ -110,3 +110,9 @@ Action 使用完整提交号固定，并注释对应发布版本；pnpm 缓存�
 - 只有根目录一个 Git 仓库、一个 workspace 配置和一个锁文件；M0 验收时尚未创建首次提交。
 
 安装时 pnpm 提示官方模板使用的 ESLint `9.39.5` 已弃用。本次保留脚手架的 `^9` 依赖范围；后续应结合 Next.js 官方模板更新评估主版本升级。
+
+## 项目技术方案
+
+[前端技术设计方案 V0.1](docs/frontend-technical-design-v0.1.md) 记录总体架构、路由、数据与状态管理、API 契约及测试计划，具体技术细节仍需联合评审；[第 10 节开发路线](docs/frontend-technical-design-v0.1.md#10-开发路线冻结版) 的 M0～M4 编号与目标已冻结。M1-A～M1-D 为 M1 内部任务，不单独升级为新里程碑，一个任务可对应一个或多个 PR。
+
+M1-B 包含前端登录与企业上下文、Express、PostgreSQL、Session、公司及成员关系、RBAC 和相关权限验证，是前后端与数据库共同参与的任务。当前完成情况见 [M1-A 交付与验收记录](docs/m1-layout.md)。[Figma 设计参考](docs/figma-design-reference.md) 保存设计文件、画板链接及待确认事项；后续按明确任务逐步实施。
