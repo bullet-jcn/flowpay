@@ -20,6 +20,7 @@ model User {
   updatedAt     DateTime  @updatedAt
   sessions      Session[]
   accounts      Account[]
+  companyMembers CompanyMember[]
 
   @@unique([email])
   @@map("user")
@@ -71,4 +72,39 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+enum CompanyStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CompanyRole {
+  OWNER
+  FINANCE
+}
+
+model Company {
+  id        String          @id @default(cuid())
+  name      String
+  status    CompanyStatus   @default(ACTIVE)
+  createdAt DateTime        @default(now())
+  members   CompanyMember[]
+
+  @@map("company")
+}
+
+model CompanyMember {
+  id        String      @id @default(cuid())
+  userId    String
+  companyId String
+  role      CompanyRole
+  createdAt DateTime    @default(now())
+  revokedAt DateTime?
+  user      User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+  @@map("company_member")
 }
