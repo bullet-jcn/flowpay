@@ -1,7 +1,11 @@
 import express from "express";
 import { prisma } from "./db.ts";
+import { toNodeHandler } from "better-auth/node";
+import { auth } from "./auth.ts";
 
 const app = express();
+
+app.all("/api/auth/*splat", toNodeHandler(auth));
 
 app.get("/health", (_req, res) => {
   res.status(200).json({
