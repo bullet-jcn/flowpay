@@ -3,5 +3,7 @@ packages:
 
 # Preserve create-next-app's dependency build settings at the workspace root.
 allowBuilds:
+  '@prisma/engines': true
+  prisma: true
   sharp: false
   unrs-resolver: false
