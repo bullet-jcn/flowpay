@@ -1,7 +1,18 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  async rewrites() {
+    const apiOrigin = new URL(
+      process.env.FLOWPAY_API_ORIGIN ?? "http://127.0.0.1:3001",
+    ).origin;
+
+    return [
+      "/api/auth/ok",
+      "/api/auth/sign-in/email",
+      "/api/auth/sign-out",
+      "/api/v1/:path*",
+    ].map((source) => ({ source, destination: `${apiOrigin}${source}` }));
+  },
   turbopack: {
     rules: {
       "*.css": {

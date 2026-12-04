@@ -78,13 +78,6 @@ a:focus-visible {
   background: var(--surface);
 }
 
-.workspace-label {
-  margin-top: 24px;
-  border-radius: var(--radius-control);
-  padding: 12px;
-  background: var(--background);
-}
-
 .merchant-navigation {
   display: grid;
   gap: var(--space-small);
@@ -266,10 +259,14 @@ a:focus-visible {
     padding: 12px 16px;
   }
 
-  .workspace-label,
-  .merchant-sidebar-footer,
-  .merchant-topbar {
+  .merchant-sidebar-footer {
     display: none;
+  }
+
+  .merchant-topbar {
+    min-height: 56px;
+    gap: 8px;
+    padding-block: 8px;
   }
 
   .merchant-navigation {
