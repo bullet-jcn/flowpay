@@ -2,17 +2,25 @@ This is the FlowPay Next.js frontend, bootstrapped with official `create-next-ap
 
 ## Getting Started
 
-Install dependencies from the repository root with `pnpm install`, then run the
-development server from this directory:
+Install dependencies from the repository root with `pnpm install`. Start local
+PostgreSQL and apply the API migrations. In the root `.env`, set
+`BETTER_AUTH_URL=http://127.0.0.1:3000` so the auth service trusts the browser's
+origin. Start the servers in separate terminals from the repository root:
 
 ```bash
-pnpm dev
+pnpm --filter @flowpay/api dev
+pnpm --filter @flowpay/web dev --hostname 127.0.0.1 --port 3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [FlowPay on port 3000](http://127.0.0.1:3000/login) and use an existing
+development account. The browser calls same-origin API paths. Next.js rewrites
+those requests to Express at `http://127.0.0.1:3001` by default. Set
+`FLOWPAY_API_ORIGIN` in the web server environment when building or developing
+against a different Express origin.
 
 The root route redirects to `/dashboard`. Merchant pages live under
-`src/app/(merchant)` and share one layout. The public payment route
+`src/app/(merchant)` and share one layout. It loads the user and company list
+from `/api/v1/me`. The public payment route
 `/pay/[token]` lives under `src/app/(public)` with a separate layout.
 
 See the [repository README](../../README.md) for workspace commands and architecture boundaries.
