@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMerchantSession } from "@/components/auth/merchant-session";
-import { formatRequestedAmount } from "../payment-request-display";
+import { formatRequestedAmount, normalizePaymentRequestAmount } from "../payment-request-display";
 
 type Submission = { amount: string; idempotencyKey: string };
 type Draft =
@@ -14,21 +14,11 @@ type Draft =
 const panelClassName = "rounded-(--radius-panel) border border-line bg-surface";
 const secondaryActionClassName = "inline-flex min-h-11 items-center justify-center rounded-lg border border-line bg-surface px-5 font-medium outline-brand hover:bg-brand-soft focus-visible:outline-2 sm:min-w-32";
 
-function normalizeAmount(input: string) {
-  const amount = input.trim();
-  if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(amount) || !/[1-9]/.test(amount)) {
-    return null;
-  }
-
-  const [whole, cents = ""] = amount.split(".");
-  return `${whole}.${cents.padEnd(2, "0")}`;
-}
-
 function loadDraft(storageKey: string): Draft {
   try {
     const saved: Partial<Submission> | null = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
     if (
-      typeof saved?.amount === "string" && normalizeAmount(saved.amount) === saved.amount &&
+      typeof saved?.amount === "string" && normalizePaymentRequestAmount(saved.amount) === saved.amount &&
       typeof saved.idempotencyKey === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(saved.idempotencyKey)
     ) {
       return { step: "review", amount: saved.amount, idempotencyKey: saved.idempotencyKey };
@@ -83,7 +73,7 @@ function PaymentRequestForm({
     setMessage("");
 
     if (draft.step === "edit") {
-      const amount = normalizeAmount(draft.amount);
+      const amount = normalizePaymentRequestAmount(draft.amount);
       if (amount === null) {
         setMessage("请输入大于 0 的金额，最多 12 位整数和两位小数。");
         return;
@@ -159,7 +149,7 @@ function PaymentRequestForm({
 
   const reviewing = draft.step === "review";
   const submitLabel = reviewing ? (draft.idempotencyKey ? "重试提交" : "确认创建") : "下一步 · 核对信息";
-  const normalizedDraftAmount = normalizeAmount(draft.amount);
+  const normalizedDraftAmount = normalizePaymentRequestAmount(draft.amount);
   const formattedAmount = normalizedDraftAmount ? `${formatRequestedAmount(normalizedDraftAmount)} USD` : "—";
 
   return (

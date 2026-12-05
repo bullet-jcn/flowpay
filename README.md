@@ -1,6 +1,6 @@
 # FlowPay
 
-企业跨境收付款 SaaS。M0 项目初始化与基础协作配置已完成；M1 进行中，其中 M1-A 共享 Layout 与路由骨架已完成，下一任务为 M1-B 登录与企业上下文。
+企业跨境收付款 SaaS。M1 的共享布局、登录与企业上下文、基础收款请求链路已合并，当前进入 M1-D 联调与测试。
 
 ## 目录与职责
 
@@ -10,7 +10,8 @@ flowpay/
 │   ├── pull_request_template.md # PR 描述模板
 │   └── workflows/ci.yml        # GitHub Actions 基础检查
 ├── apps/
-│   └── web/               # Next.js 前端，使用 src/app 的 App Router
+│   ├── web/               # Next.js 前端，使用 src/app 的 App Router
+│   └── api/               # Express API，使用 Prisma 与 PostgreSQL
 ├── AGENTS.md              # Codex 在本项目的工作约定
 ├── package.json          # 工作区命令、Node.js 版本范围与 pnpm 版本
 ├── pnpm-workspace.yaml   # 工作区包范围及依赖安装设置
@@ -19,7 +20,7 @@ flowpay/
 └── .gitignore            # 忽略依赖、构建产物及本地环境变量等
 ```
 
-核心业务后端采用独立 Node.js + Express，数据库采用 PostgreSQL，计划在 M1-B 开始初始化和接入；当前尚未实现这些部分。Next.js 承担前端职责，不另建核心支付业务 API。
+核心业务后端使用独立的 Node.js + Express 和 PostgreSQL。Next.js 承担前端职责。
 
 ## 环境与安装
 
@@ -45,11 +46,29 @@ pnpm install --frozen-lockfile
 pnpm dev        # 启动前端开发服务器，默认 http://localhost:3000
 pnpm typecheck  # 先生成 Next.js 路由类型，再执行 tsc --noEmit
 pnpm lint       # 运行 ESLint
+pnpm test       # 运行金额输入与显示的单元测试
 pnpm build      # 生产构建
 pnpm start      # 启动已构建的生产版本，需先执行 pnpm build
 ```
 
-`dev` 和 `start` 定位到 `@flowpay/web`；其余检查及构建命令递归执行工作区包的对应脚本。目前只有 `apps/web` 一个应用。
+`dev` 和 `start` 定位到 `@flowpay/web`。工作区的检查和构建命令执行各包提供的对应脚本。
+
+## API 集成测试
+
+首次运行时，在本地 PostgreSQL 中建立独立测试库。以下命令假设仓库根目录已配置 Docker Compose 所需的 `.env`。
+
+```bash
+docker compose up -d --wait postgres
+docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" flowpay_test'
+```
+
+在根目录 `.env` 增加 `FLOWPAY_TEST_DATABASE_URL`，沿用本地 `DATABASE_URL` 的连接信息，将数据库名改成 `flowpay_test`。保留原来的 `DATABASE_URL` 供开发服务使用。
+
+```bash
+pnpm test:integration
+```
+
+测试会应用仓库迁移，启动临时 Express 服务，验证真实登录、收款请求持久化、幂等、分页和企业隔离，结束时清理本轮测试记录。
 
 ## 前端关键配置
 
@@ -91,10 +110,12 @@ git switch -c feat/m1-merchant-layout
 pnpm install --frozen-lockfile
 pnpm lint
 pnpm typecheck
+pnpm test
+pnpm test:integration
 pnpm build
 ```
 
-Action 使用完整提交号固定，并注释对应发布版本；pnpm 缓存按锁文件复用，同一 PR 的新提交会取消旧检查。本阶段不添加尚不存在的测试或部署步骤。
+Action 使用完整提交号固定。pnpm 缓存按锁文件复用，同一 PR 的新提交会取消旧检查。集成测试使用 GitHub Actions 为该任务启动的临时 PostgreSQL 17 容器。
 
 ### main 分支保护
 

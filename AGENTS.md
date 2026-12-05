@@ -21,7 +21,8 @@
 - Node.js 版本读取 `.nvmrc`，pnpm 版本读取根 `package.json` 的 `packageManager`。
 - 统一使用 pnpm，在仓库根目录安装依赖，维护根目录唯一的 `pnpm-lock.yaml`。
 - 创建 PR 前在根目录运行 `pnpm lint`、`pnpm typecheck`、`pnpm build`，并报告实际结果。
-- 有相关自动化测试时运行它们；当前没有测试脚本，不声称测试已通过，也不为简单配置改动引入测试框架。
+- 修改金额输入或显示时，运行 `pnpm test`。
+- 修改收款请求、会话或企业权限时，运行 `pnpm test:integration`，并报告实际结果。使用独立的 `flowpay_test` 数据库。
 - UI 或交互改动需手工验证相关流程，并在 PR 中提供必要的截图或录屏。
 
 ## Git 与 PR

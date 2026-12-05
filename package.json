@@ -12,6 +12,8 @@
     "build": "pnpm -r build",
     "start": "pnpm --filter @flowpay/web start",
     "lint": "pnpm -r lint",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:integration": "pnpm --filter @flowpay/api test:integration"
   }
 }
