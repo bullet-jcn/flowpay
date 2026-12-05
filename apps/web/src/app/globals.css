@@ -74,8 +74,48 @@ a:focus-visible {
   gap: 32px;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  padding: 24px 16px;
+  padding: 28px 20px 24px;
   background: var(--surface);
+}
+
+.merchant-sidebar-brand {
+  padding-inline: 8px;
+}
+
+.merchant-sidebar-brand > span {
+  font-size: 28px;
+  line-height: 36px;
+}
+
+.merchant-company {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  border-radius: var(--radius-panel);
+  padding: 10px 12px 12px;
+  background: var(--background);
+}
+
+.merchant-company-select {
+  width: 100%;
+  min-height: 34px;
+  min-width: 0;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.merchant-company-select:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.merchant-company-label {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .merchant-navigation {
@@ -108,7 +148,7 @@ a:focus-visible {
   border-top: 1px solid var(--line);
   padding: 16px 12px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 20px;
 }
 
@@ -140,13 +180,13 @@ a:focus-visible {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
-  padding: var(--page-inset);
+  padding: 20px var(--page-inset) var(--page-inset);
 }
 
 .preview-notice {
   margin-bottom: 32px;
-  border-radius: var(--radius-control);
-  padding: 12px 16px;
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
   background: var(--info-background);
   color: var(--info);
 }
@@ -254,9 +294,28 @@ a:focus-visible {
     flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 12px 16px;
+  }
+
+  .merchant-sidebar-brand {
+    padding-inline: 0;
+  }
+
+  .merchant-sidebar-brand > span {
+    font-size: 24px;
+  }
+
+  .merchant-company {
+    width: min(54%, 180px);
+    padding: 2px 8px;
+  }
+
+  .merchant-company-label {
+    display: none;
   }
 
   .merchant-sidebar-footer {

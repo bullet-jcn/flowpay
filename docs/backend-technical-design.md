@@ -454,9 +454,13 @@ V1 采用：
 | GET | `/api/v1/companies/:companyId/payment-requests/:id` | 收款详情 |
 | POST | `/api/v1/companies/:companyId/payment-requests/:id/cancel` | 取消收款请求 |
 
-列表支持分页、筛选、排序。
+列表支持 `page`（1–10000，每页 20 条）、`status`（`OPEN` 或 `CLOSED`，省略时查询全部）及 `sort`（`newest` 或 `oldest`，默认 `newest`）。返回 `{ paymentRequests, pagination }`，其中 `pagination` 包含 `page`、`pageSize` 和 `hasNextPage`。以创建时间和请求 ID 排序。未登录返回 `401`，企业不可访问返回 `403`，查询参数无效返回 `400 INVALID_PAYMENT_REQUEST_LIST_QUERY`。
 
-创建接口需要参数校验、权限检查及必要的防重复提交机制。
+创建接口校验登录、企业成员权限、金额及币种，并要求发送 `Idempotency-Key` 请求头。键允许使用 1–128 个字母、数字、连字符或下划线，例如 UUID。每次新建使用新键，同一次提交重试时复用原键。
+
+幂等键在同一企业内唯一。首次创建返回 `201` 和 `{ "id": "..." }`。同一操作者用同一个键提交相同金额及币种时，返回相同的 `201` 和记录 ID。金额按十进制值比较，例如 `125.50` 和 `125.5` 等价。同一企业内用同一个键提交不同内容或由其他操作者提交时，返回 `409 IDEMPOTENCY_KEY_CONFLICT`。键缺失或格式无效时，返回 `400 INVALID_IDEMPOTENCY_KEY`。
+
+详情接口返回 `{ paymentRequest }`，包括请求 ID、请求金额、付款和结算币种、状态、创建时间、更新时间及可选的到期时间。请求金额是十进制字符串，时间为 ISO 8601 字符串。未登录返回 `401`。请求不存在或不在当前企业的可访问范围内，统一返回 `404 PAYMENT_REQUEST_NOT_FOUND`。
 
 ### 6.3 C 端公开 API
 
