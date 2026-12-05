@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { test } from "node:test";
+
+const require = createRequire(import.meta.url);
+const prismaPackage = require.resolve("prisma/package.json");
+const prismaCli = resolve(dirname(prismaPackage), require(prismaPackage).bin.prisma);
+
+async function expectJson(request, status) {
+  const response = await request;
+  assert.equal(response.status, status, `${response.url} returned HTTP ${response.status}`);
+  return response.json();
+}
+
+test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, async (t) => {
+  assert.ok(process.env.FLOWPAY_TEST_DATABASE_URL, "Set FLOWPAY_TEST_DATABASE_URL to the dedicated flowpay_test database");
+  const testDatabase = new URL(process.env.FLOWPAY_TEST_DATABASE_URL);
+  assert.equal(testDatabase.pathname, "/flowpay_test", "Use the dedicated flowpay_test database");
+  assert.equal(testDatabase.searchParams.get("schema") ?? "public", "public", "Use the public schema in flowpay_test");
+
+  process.env.DATABASE_URL = testDatabase.href;
+  process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
+  const { prisma } = await import("../src/db.ts");
+  const server = createServer();
+  const fixture = randomUUID();
+  const companyA = `test-a-${fixture}`;
+  const companyB = `test-b-${fixture}`;
+  const emails = [`owner-${fixture}@example.test`, `finance-${fixture}@example.test`];
+  let fixturesStarted = false;
+
+  t.after(async () => {
+    try {
+      if (server.listening) await new Promise((close) => server.close(close));
+      if (fixturesStarted) {
+        const companyIds = { in: [companyA, companyB] };
+        await prisma.$transaction([
+          prisma.paymentRequest.deleteMany({ where: { companyId: companyIds } }),
+          prisma.companyMember.deleteMany({ where: { companyId: companyIds } }),
+          prisma.company.deleteMany({ where: { id: companyIds } }),
+          prisma.user.deleteMany({ where: { email: { in: emails } } }),
+        ]);
+      }
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  // Confirm the actual connection before applying migrations or inserting fixtures.
+  const [connection] = await prisma.$queryRaw`SELECT current_database() AS database, current_schema() AS schema`;
+  assert.deepEqual(connection, { database: "flowpay_test", schema: "public" });
+  execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { stdio: "inherit", timeout: 30_000 });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  process.env.BETTER_AUTH_URL = origin;
+  const { app } = await import("../src/app.ts");
+  server.on("request", app);
+
+  function request(path, { cookie, body, headers } = {}) {
+    return fetch(`${origin}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: origin }),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(5_000),
+    });
+  }
+
+  async function registerAndSignIn(email, name) {
+    const password = randomBytes(24).toString("hex");
+    await expectJson(request("/api/auth/sign-up/email", { body: { email, name, password } }), 200);
+    const response = await request("/api/auth/sign-in/email", { body: { email, password } });
+    assert.equal(response.status, 200);
+    const { user } = await response.json();
+    const cookie = response.headers.getSetCookie().map((header) => header.split(";", 1)[0]).join("; ");
+    assert.ok(cookie, "Sign-in must issue a session cookie");
+    return { id: user.id, cookie };
+  }
+
+  fixturesStarted = true;
+  const owner = await registerAndSignIn(emails[0], "Owner");
+  const finance = await registerAndSignIn(emails[1], "Finance");
+  await prisma.company.createMany({ data: [{ id: companyA, name: "Test A" }, { id: companyB, name: "Test B" }] });
+  await prisma.companyMember.createMany({ data: [
+    { companyId: companyA, userId: owner.id, role: "OWNER" },
+    { companyId: companyB, userId: owner.id, role: "FINANCE" },
+    { companyId: companyB, userId: finance.id, role: "FINANCE" },
+  ] });
+
+  const requestsA = `/api/v1/companies/${companyA}/payment-requests`;
+  const requestsB = `/api/v1/companies/${companyB}/payment-requests`;
+  const validRequest = { requestedAmount: "125.50", paymentCurrency: "USD", settlementCurrency: "USDC" };
+  function createPaymentRequest({ key = randomUUID(), body = validRequest, cookie = owner.cookie } = {}) {
+    return request(requestsA, { cookie, body, headers: key === null ? {} : { "Idempotency-Key": key } });
+  }
+
+  await t.test("login carries company context and anonymous requests receive 401", async () => {
+    const identity = await expectJson(request("/api/v1/me", { cookie: finance.cookie }), 200);
+    assert.equal(identity.user.id, finance.id);
+    assert.deepEqual(identity.companies, [{ id: companyB, name: "Test B", role: "FINANCE" }]);
+    assert.deepEqual(await expectJson(request(requestsA), 401), { code: "UNAUTHENTICATED" });
+    assert.deepEqual(await expectJson(createPaymentRequest({ cookie: null }), 401), { code: "UNAUTHENTICATED" });
+  });
+
+  await t.test("creation persists and a separate request can read the list and detail", async () => {
+    const { id } = await expectJson(createPaymentRequest(), 201);
+    assert.ok(id);
+    const stored = await prisma.paymentRequest.findUniqueOrThrow({ where: { id } });
+    assert.equal(stored.requestedAmount.toFixed(2), "125.50");
+    assert.equal(stored.createdById, owner.id);
+    assert.equal(stored.companyId, companyA);
+    assert.equal(stored.status, "OPEN");
+
+    const { paymentRequest } = await expectJson(request(`${requestsA}/${id}`, { cookie: owner.cookie }), 200);
+    assert.equal(paymentRequest.id, id);
+    assert.equal(paymentRequest.requestedAmount, "125.5");
+    assert.equal(paymentRequest.paymentCurrency, "USD");
+    assert.equal(paymentRequest.settlementCurrency, "USDC");
+    const list = await expectJson(request(requestsA, { cookie: owner.cookie }), 200);
+    assert.deepEqual(list.paymentRequests.map((item) => item.id), [id]);
+  });
+
+  await t.test("concurrent retries use one record and conflicting content receives 409", async () => {
+    const key = randomUUID();
+    const responses = await Promise.all(Array.from({ length: 4 }, () => expectJson(createPaymentRequest({ key }), 201)));
+    const [first] = responses;
+    assert.ok(first.id);
+    assert.deepEqual(responses, Array(4).fill(first));
+    assert.equal(await prisma.paymentRequest.count({ where: { companyId: companyA, idempotencyKey: key } }), 1);
+
+    const changedBody = { ...validRequest, requestedAmount: "126.00" };
+    assert.deepEqual(await expectJson(createPaymentRequest({ key, body: changedBody }), 409), { code: "IDEMPOTENCY_KEY_CONFLICT" });
+  });
+
+  await t.test("invalid writes leave no records", async () => {
+    const before = await prisma.paymentRequest.count({ where: { companyId: companyA } });
+    for (const invalidAmount of ["0.00", "1.001", 125.5]) {
+      const body = { ...validRequest, requestedAmount: invalidAmount };
+      assert.deepEqual(await expectJson(createPaymentRequest({ body }), 400), { code: "INVALID_AMOUNT" });
+    }
+    assert.deepEqual(await expectJson(createPaymentRequest({ key: null }), 400), { code: "INVALID_IDEMPOTENCY_KEY" });
+    assert.equal(await prisma.paymentRequest.count({ where: { companyId: companyA } }), before);
+  });
+
+  await t.test("pagination uses stable ordering and filters by request status", async () => {
+    const ids = Array.from({ length: 21 }, (_, index) => `${fixture}-${String(index).padStart(2, "0")}`);
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    await prisma.paymentRequest.createMany({ data: ids.map((id, index) => ({
+      ...validRequest, id, createdAt, companyId: companyB, createdById: finance.id,
+      status: index === 20 ? "CLOSED" : "OPEN",
+    })) });
+    const options = { cookie: owner.cookie };
+    const first = await expectJson(request(`${requestsB}?sort=oldest`, options), 200);
+    const second = await expectJson(request(`${requestsB}?sort=oldest&page=2`, options), 200);
+    const closed = await expectJson(request(`${requestsB}?status=CLOSED`, options), 200);
+    assert.deepEqual(first.paymentRequests.map((item) => item.id), ids.slice(0, 20));
+    assert.deepEqual(second.paymentRequests.map((item) => item.id), ids.slice(20));
+    assert.equal(first.pagination.hasNextPage, true);
+    assert.equal(second.pagination.hasNextPage, false);
+    assert.deepEqual(closed.paymentRequests.map((item) => item.id), ids.slice(20));
+  });
+
+  await t.test("company isolation covers reads, writes and revoked membership", async () => {
+    const { id } = await expectJson(createPaymentRequest(), 201);
+    const denied = { code: "COMPANY_ACCESS_DENIED" };
+    const missing = { code: "PAYMENT_REQUEST_NOT_FOUND" };
+    assert.deepEqual(await expectJson(request(requestsA, { cookie: finance.cookie }), 403), denied);
+    assert.deepEqual(await expectJson(createPaymentRequest({ cookie: finance.cookie }), 403), denied);
+    assert.deepEqual(await expectJson(request(`${requestsA}/${id}`, { cookie: finance.cookie }), 404), missing);
+    assert.deepEqual(await expectJson(request(`${requestsB}/${id}`, { cookie: owner.cookie }), 404), missing);
+
+    await prisma.companyMember.update({
+      where: { userId_companyId: { userId: owner.id, companyId: companyA } },
+      data: { revokedAt: new Date() },
+    });
+    assert.deepEqual(await expectJson(request(requestsA, { cookie: owner.cookie }), 403), denied);
+    assert.deepEqual(await expectJson(createPaymentRequest(), 403), denied);
+    assert.deepEqual(await expectJson(request(`${requestsA}/${id}`, { cookie: owner.cookie }), 404), missing);
+  });
+
+  await t.test("sign-out invalidates the session cookie", async () => {
+    await expectJson(request("/api/auth/sign-out", { cookie: owner.cookie, body: {} }), 200);
+    assert.deepEqual(await expectJson(request("/api/v1/me", { cookie: owner.cookie }), 401), { code: "UNAUTHENTICATED" });
+  });
+});

@@ -7,6 +7,7 @@
         "dev": "prisma generate && node --env-file=../../.env --watch src/server.ts",
         "db:generate": "prisma generate",
         "typecheck": "prisma generate && tsc --noEmit",
+        "test:integration": "prisma generate && node --env-file-if-exists=../../.env --test test/payment-requests.test.mjs",
         "build": "prisma generate && tsc",
         "start": "node --env-file-if-exists=../../.env dist/server.js"
     },
