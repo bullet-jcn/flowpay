@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const navigation = [
+export const merchantNavigation = [
   { href: "/dashboard", label: "总览" },
   { href: "/payment-requests", label: "收款请求" },
   { href: "/transactions", label: "资金流水" },
@@ -14,7 +14,7 @@ export function MerchantNavigation() {
 
   return (
     <nav className="merchant-navigation" aria-label="商户导航">
-      {navigation.map(({ href, label }) => {
+      {merchantNavigation.map(({ href, label }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
 
         return (

@@ -1,0 +1,145 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useMerchantSession } from "@/components/auth/merchant-session";
+import { paymentRequestDateTime, paymentRequestStatusLabels } from "../payment-request-display";
+
+type PaymentRequest = {
+  id: string;
+  requestedAmount: string;
+  paymentCurrency: string;
+  settlementCurrency: string;
+  status: keyof typeof paymentRequestStatusLabels;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type DetailState =
+  | { status: "loading" }
+  | { status: "not-found" }
+  | { status: "error" }
+  | { status: "ready"; paymentRequest: PaymentRequest };
+
+export function PaymentRequestDetail({ id }: { id: string }) {
+  const { activeCompany } = useMerchantSession();
+
+  if (!activeCompany) {
+    return <p className="text-muted" role="status">当前账号暂无可访问的企业。</p>;
+  }
+
+  // 企业或请求 ID 变化时重新加载，避免短暂展示上一个请求的数据。
+  return (
+    <DetailContent
+      key={JSON.stringify([activeCompany.id, id])}
+      companyId={activeCompany.id}
+      id={id}
+    />
+  );
+}
+
+function DetailContent({ companyId, id }: { companyId: string; id: string }) {
+  const router = useRouter();
+  const [state, setState] = useState<DetailState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadDetail() {
+      try {
+        const response = await fetch(
+          `/api/v1/companies/${encodeURIComponent(companyId)}/payment-requests/${encodeURIComponent(id)}`,
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+
+        if (response.status === 401) {
+          router.replace("/login");
+          return;
+        }
+
+        if (response.status === 404) {
+          setState({ status: "not-found" });
+          return;
+        }
+
+        if (!response.ok) throw new Error("Could not load the payment request");
+
+        const { paymentRequest }: { paymentRequest: PaymentRequest } = await response.json();
+        if (!controller.signal.aborted) setState({ status: "ready", paymentRequest });
+      } catch {
+        if (!controller.signal.aborted) setState({ status: "error" });
+      }
+    }
+
+    void loadDetail();
+    return () => controller.abort();
+  }, [attempt, companyId, id, router]);
+
+  if (state.status === "loading") {
+    return <p className="text-muted" role="status">正在加载收款请求…</p>;
+  }
+
+  if (state.status === "not-found") {
+    return <p className="text-muted" role="status">在当前企业中找不到这笔收款请求。</p>;
+  }
+
+  if (state.status === "error") {
+    return (
+      <div>
+        <p role="alert">暂时无法加载收款请求。</p>
+        <button
+          className="action-link mt-4 cursor-pointer"
+          type="button"
+          onClick={() => {
+            setState({ status: "loading" });
+            setAttempt((previous) => previous + 1);
+          }}
+        >
+          重试
+        </button>
+      </div>
+    );
+  }
+
+  const request = state.paymentRequest;
+  return (
+    <section className="rounded-(--radius-panel) border border-line bg-surface p-(--space-panel)">
+      <h2 className="text-xl font-semibold">请求信息</h2>
+      <dl className="mt-4 grid gap-x-8 gap-y-5 sm:grid-cols-2 [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-1">
+        <div>
+          <dt>请求编号</dt>
+          <dd className="break-all">{request.id}</dd>
+        </div>
+        <div>
+          <dt>请求状态</dt>
+          <dd>{paymentRequestStatusLabels[request.status]}</dd>
+        </div>
+        <div>
+          <dt>请求金额</dt>
+          <dd className="tabular-nums">{request.requestedAmount} {request.paymentCurrency}</dd>
+        </div>
+        <div>
+          <dt>结算币种</dt>
+          <dd>{request.settlementCurrency}</dd>
+        </div>
+        <div>
+          <dt>创建时间</dt>
+          <dd><time dateTime={request.createdAt}>{paymentRequestDateTime.format(new Date(request.createdAt))}</time></dd>
+        </div>
+        <div>
+          <dt>最后更新</dt>
+          <dd><time dateTime={request.updatedAt}>{paymentRequestDateTime.format(new Date(request.updatedAt))}</time></dd>
+        </div>
+        {request.expiresAt && (
+          <div>
+            <dt>到期时间</dt>
+            <dd><time dateTime={request.expiresAt}>{paymentRequestDateTime.format(new Date(request.expiresAt))}</time></dd>
+          </div>
+        )}
+      </dl>
+    </section>
+  );
+}

@@ -99,4 +99,210 @@ app.get("/api/v1/companies/:companyId", async (req, res) => {
   res.json({ company: { ...membership.company, role: membership.role } });
 });
 
+app.get("/api/v1/companies/:companyId/payment-requests", async (req, res) => {
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const { page: rawPage = "1", status, sort = "newest" } = req.query;
+  const maxPage = 10_000;
+  const page = typeof rawPage === "string" && /^[1-9]\d*$/.test(rawPage) ? Number(rawPage) : NaN;
+  if (
+    !Number.isSafeInteger(page) || page > maxPage ||
+    (status !== undefined && status !== "OPEN" && status !== "CLOSED") ||
+    (sort !== "newest" && sort !== "oldest")
+  ) {
+    res.status(400).json({ code: "INVALID_PAYMENT_REQUEST_LIST_QUERY" });
+    return;
+  }
+
+  const { companyId } = req.params;
+  const companyAccess = {
+    status: "ACTIVE" as const,
+    members: { some: { userId: session.user.id, revokedAt: null } },
+  };
+  const pageSize = 20;
+  const direction = sort === "oldest" ? "asc" : "desc";
+  const company = await prisma.company.findUnique({
+    where: { id: companyId, ...companyAccess },
+    select: {
+      paymentRequests: {
+        where: { ...(status ? { status } : {}), company: companyAccess },
+        // 创建时间相同时用唯一 ID 保证排序稳定。多读一条判断有没有下一页。
+        orderBy: [{ createdAt: direction }, { id: direction }],
+        skip: (page - 1) * pageSize,
+        take: pageSize + 1,
+        select: {
+          id: true,
+          requestedAmount: true,
+          paymentCurrency: true,
+          status: true,
+          createdAt: true,
+        },
+      },
+    },
+  });
+
+  if (!company) {
+    res.status(403).json({ code: "COMPANY_ACCESS_DENIED" });
+    return;
+  }
+
+  res.json({
+    paymentRequests: company.paymentRequests.slice(0, pageSize).map((paymentRequest) => ({
+      ...paymentRequest,
+      requestedAmount: paymentRequest.requestedAmount.toFixed(),
+    })),
+    pagination: { page, pageSize, hasNextPage: page < maxPage && company.paymentRequests.length > pageSize },
+  });
+});
+
+app.post(
+  "/api/v1/companies/:companyId/payment-requests",
+  express.json(),
+  async (req, res) => {
+    const session = await requireSession(req, res);
+    if (!session) return;
+
+    const { companyId } = req.params;
+    const membership = await prisma.companyMember.findUnique({
+      where: {
+        userId_companyId: {
+          userId: session.user.id,
+          companyId,
+        },
+        revokedAt: null,
+        company: { status: "ACTIVE" },
+      },
+      select: { role: true },
+    });
+
+    if (!membership || (membership.role !== "OWNER" && membership.role !== "FINANCE")) {
+      res.status(403).json({ code: "COMPANY_ACCESS_DENIED" });
+      return;
+    }
+
+    const idempotencyKey = req.get("Idempotency-Key");
+    if (!idempotencyKey || !/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey)) {
+      res.status(400).json({ code: "INVALID_IDEMPOTENCY_KEY" });
+      return;
+    }
+
+    const body: unknown = req.body;
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      res.status(400).json({ code: "INVALID_REQUEST" });
+      return;
+    }
+
+    const { requestedAmount, paymentCurrency, settlementCurrency } =
+      body as Record<string, unknown>;
+
+    if (paymentCurrency !== "USD" || settlementCurrency !== "USDC") {
+      res.status(400).json({ code: "UNSUPPORTED_CURRENCY_PAIR" });
+      return;
+    }
+
+    // Decimal(18, 6) 最多存 12 位整数。USD 金额最多两位小数，全程用字符串校验。
+    if (
+      typeof requestedAmount !== "string" ||
+      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(requestedAmount) ||
+      !/[1-9]/.test(requestedAmount)
+    ) {
+      res.status(400).json({ code: "INVALID_AMOUNT" });
+      return;
+    }
+
+    try {
+      // 由数据库唯一约束裁决并发写入。撞到同一个键时，读取先写入的记录。
+      const [created] = await prisma.paymentRequest.createManyAndReturn({
+        data: {
+          // 公司和创建者取自已校验的 URL 参数和登录会话。
+          companyId,
+          createdById: session.user.id,
+          idempotencyKey,
+          requestedAmount,
+          paymentCurrency,
+          settlementCurrency,
+        },
+        skipDuplicates: true,
+        select: { id: true },
+      });
+
+      if (created) {
+        res.status(201).json(created);
+        return;
+      }
+
+      const existing = await prisma.paymentRequest.findUnique({
+        where: { companyId_idempotencyKey: { companyId, idempotencyKey } },
+        select: {
+          id: true,
+          createdById: true,
+          requestedAmount: true,
+          paymentCurrency: true,
+          settlementCurrency: true,
+        },
+      });
+
+      if (!existing) {
+        throw new Error("Payment request insert was skipped without an idempotency match");
+      }
+
+      if (
+        existing.createdById !== session.user.id ||
+        !existing.requestedAmount.equals(requestedAmount) ||
+        existing.paymentCurrency !== paymentCurrency ||
+        existing.settlementCurrency !== settlementCurrency
+      ) {
+        res.status(409).json({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+        return;
+      }
+
+      res.status(201).json({ id: existing.id });
+    } catch (error) {
+      console.error("Failed to create a payment request", error);
+      res.status(500).json({ code: "INTERNAL_ERROR" });
+    }
+  },
+);
+
+app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) => {
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const { companyId, id } = req.params;
+  // 在同一次查询里限定记录归属和有效成员关系。
+  const paymentRequest = await prisma.paymentRequest.findUnique({
+    where: {
+      id,
+      companyId,
+      company: {
+        status: "ACTIVE",
+        members: { some: { userId: session.user.id, revokedAt: null } },
+      },
+    },
+    select: {
+      id: true,
+      requestedAmount: true,
+      paymentCurrency: true,
+      settlementCurrency: true,
+      status: true,
+      expiresAt: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  if (!paymentRequest) {
+    res.status(404).json({ code: "PAYMENT_REQUEST_NOT_FOUND" });
+    return;
+  }
+
+  res.json({
+    paymentRequest: {
+      ...paymentRequest,
+      requestedAmount: paymentRequest.requestedAmount.toFixed(),
+    },
+  });
+});
+
 export { app };
