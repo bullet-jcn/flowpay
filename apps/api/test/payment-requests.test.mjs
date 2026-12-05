@@ -39,6 +39,7 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
       if (fixturesStarted) {
         const companyIds = { in: [companyA, companyB] };
         await prisma.$transaction([
+          prisma.payment.deleteMany({ where: { paymentRequest: { companyId: companyIds } } }),
           prisma.paymentRequest.deleteMany({ where: { companyId: companyIds } }),
           prisma.companyMember.deleteMany({ where: { companyId: companyIds } }),
           prisma.company.deleteMany({ where: { id: companyIds } }),
@@ -149,6 +150,49 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     }
     assert.deepEqual(await expectJson(createPaymentRequest({ key: null }), 400), { code: "INVALID_IDEMPOTENCY_KEY" });
     assert.equal(await prisma.paymentRequest.count({ where: { companyId: companyA } }), before);
+  });
+
+  await t.test("reported bank transfers become confirmed only after a merchant reviews the received amount", async () => {
+    const { id } = await expectJson(createPaymentRequest({ body: { ...validRequest, requestedAmount: "100.00" } }), 201);
+    const detailPath = `${requestsA}/${id}`;
+    const ownerSession = { cookie: owner.cookie };
+    const readDetail = async () => (await expectJson(request(detailPath, ownerSession), 200)).paymentRequest;
+
+    const initial = await readDetail();
+    const publicPath = `/api/v1/public${initial.publicPaymentPath}`;
+    const readPublic = async () => (await expectJson(request(publicPath), 200)).paymentRequest;
+    const report = async () => (await expectJson(request(`${publicPath}/report-transfer`, { body: { amount: "100" } }), 200)).paymentRequest;
+
+    assert.match(initial.transferReference, /^FP-[A-F0-9]{32}$/);
+    const open = await readPublic();
+    assert.equal(open.transferReference, initial.transferReference);
+    assert.deepEqual(Object.keys(open).sort(), ["expiresAt", "paymentCurrency", "paymentProgress", "requestedAmount", "transferReference"]);
+    assert.deepEqual(open.paymentProgress, { status: "UNPAID", confirmedAmount: "0", remainingAmount: "100", hasPendingTransfer: false });
+
+    const reports = await Promise.all([report(), report()]);
+    assert.deepEqual(reports[0].paymentProgress, { ...open.paymentProgress, hasPendingTransfer: true });
+    assert.deepEqual(reports[1], reports[0]);
+    const reported = await readDetail();
+    assert.equal(reported.payments.length, 1);
+    assert.equal(reported.payments[0].amount, null);
+    const list = await expectJson(request(requestsA, ownerSession), 200);
+    assert.equal(list.paymentRequests.find((item) => item.id === id).hasPendingTransfer, true);
+
+    const firstConfirmationPath = `${detailPath}/payments/${reported.payments[0].id}/confirm`;
+    await expectJson(request(firstConfirmationPath, { body: { amount: "100" } }), 401);
+    await expectJson(request(firstConfirmationPath, { body: { amount: "100" }, cookie: finance.cookie }), 404);
+    await expectJson(request(firstConfirmationPath, { ...ownerSession, body: { amount: "60.00" } }), 200);
+    await expectJson(request(firstConfirmationPath, { ...ownerSession, body: { amount: "60.00" } }), 409);
+    assert.deepEqual((await readPublic()).paymentProgress, { status: "PARTIAL", confirmedAmount: "60", remainingAmount: "40", hasPendingTransfer: false });
+
+    await report();
+    const pending = (await readDetail()).payments.find((payment) => payment.status === "PENDING");
+    await expectJson(request(`${detailPath}/payments/${pending.id}/confirm`, { ...ownerSession, body: { amount: "40.00" } }), 200);
+    const completed = await report();
+    assert.deepEqual(completed.paymentProgress, { status: "FULLY_PAID", confirmedAmount: "100", remainingAmount: "0", hasPendingTransfer: false });
+    const finalDetail = await readDetail();
+    assert.equal(finalDetail.status, "OPEN");
+    assert.equal(finalDetail.payments.length, 2);
   });
 
   await t.test("pagination uses stable ordering and filters by request status", async () => {

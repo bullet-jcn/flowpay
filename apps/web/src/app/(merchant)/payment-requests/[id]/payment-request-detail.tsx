@@ -1,19 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMerchantSession } from "@/components/auth/merchant-session";
 import { paymentRequestDateTime, paymentRequestStatusLabels } from "../payment-request-display";
+import { BankTransferReview, type BankTransferDetails } from "./bank-transfer-review";
 
-type PaymentRequest = {
-  id: string;
+type PaymentRequest = BankTransferDetails & {
   requestedAmount: string;
-  paymentCurrency: string;
   settlementCurrency: string;
   status: keyof typeof paymentRequestStatusLabels;
   expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
+  publicPaymentPath: string | null;
 };
 
 type DetailState =
@@ -106,6 +107,7 @@ function DetailContent({ companyId, id }: { companyId: string; id: string }) {
 
   const request = state.paymentRequest;
   return (
+    <>
     <section className="rounded-(--radius-panel) border border-line bg-surface p-(--space-panel)">
       <h2 className="text-xl font-semibold">请求信息</h2>
       <dl className="mt-4 grid gap-x-8 gap-y-5 sm:grid-cols-2 [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-1">
@@ -140,6 +142,38 @@ function DetailContent({ companyId, id }: { companyId: string; id: string }) {
           </div>
         )}
       </dl>
+      {request.publicPaymentPath && <PaymentLink path={request.publicPaymentPath} />}
     </section>
+    <BankTransferReview companyId={companyId} request={request} onRefresh={() => {
+      setState({ status: "loading" });
+      setAttempt((previous) => previous + 1);
+    }} />
+    </>
+  );
+}
+
+function PaymentLink({ path }: { path: string }) {
+  const [copyMessage, setCopyMessage] = useState("");
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
+      setCopyMessage("付款链接已复制。");
+    } catch {
+      setCopyMessage("复制失败，请打开付款页后从地址栏复制。");
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <h3 className="font-semibold">客户付款链接</h3>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" className="action-link cursor-pointer" onClick={copyLink}>复制付款链接</button>
+        <Link className="text-brand underline underline-offset-4" href={path} prefetch={false} target="_blank" rel="noreferrer">
+          打开付款页
+        </Link>
+      </div>
+      {copyMessage && <p className="mt-2 text-sm text-muted" role="status">{copyMessage}</p>}
+    </div>
   );
 }

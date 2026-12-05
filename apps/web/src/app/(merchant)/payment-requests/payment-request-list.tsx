@@ -14,6 +14,7 @@ type PaymentRequestSummary = {
   paymentCurrency: string;
   status: PaymentRequestStatus;
   createdAt: string;
+  hasPendingTransfer: boolean;
 };
 type ListResponse = {
   paymentRequests: PaymentRequestSummary[];
@@ -54,6 +55,7 @@ function listHref(query: ListQuery) {
 export function PaymentRequestList() {
   const { activeCompany } = useMerchantSession();
   const router = useRouter();
+  const [refresh, setRefresh] = useState(0);
   const searchParams = useSearchParams();
   const page = Number(searchParams.get("page") ?? "1");
   const query: ListQuery = {
@@ -93,7 +95,7 @@ export function PaymentRequestList() {
         ))}
       </nav>
 
-      <div className="mb-8 grid gap-4 sm:grid-cols-[minmax(0,25rem)_minmax(0,13rem)] sm:gap-6 lg:mb-12">
+      <div className="mb-8 grid gap-4 sm:grid-cols-[minmax(0,25rem)_minmax(0,13rem)_auto] sm:gap-6 lg:mb-12">
         <form key={query.requestId} className="min-w-0" onSubmit={search}>
           <label htmlFor="payment-request-search" className="mb-2 block font-medium">搜索请求</label>
           <div className="flex items-center gap-2">
@@ -123,11 +125,12 @@ export function PaymentRequestList() {
             <option value="oldest">最早优先</option>
           </select>
         </label>
+        <button type="button" className="min-h-11 cursor-pointer self-end justify-self-start rounded-lg border border-line bg-surface px-4 font-medium hover:bg-brand-soft" onClick={() => setRefresh((value) => value + 1)}>刷新列表</button>
       </div>
 
       {/* 企业或查询条件变化时重置结果，加载期间避免闪出上一次的数据。 */}
       {validRequestId ? (
-        <ListResults key={`${endpoint}|${listSearch(query)}`} endpoint={endpoint} query={query} />
+        <ListResults key={`${endpoint}|${listSearch(query)}|${refresh}`} endpoint={endpoint} query={query} />
       ) : (
         <p className="border-y border-line bg-surface p-6 text-muted" role="status">请输入有效的请求编号。</p>
       )}
@@ -230,7 +233,10 @@ function ListResults({ endpoint, query }: { endpoint: string; query: ListQuery }
                   </Link>
                 </td>
                 <td role="cell" className="text-right font-medium whitespace-nowrap tabular-nums">{formatRequestedAmount(item.requestedAmount)} {item.paymentCurrency}</td>
-                <td role="cell" className="whitespace-nowrap max-sm:text-xs max-sm:text-muted">{paymentRequestStatusLabels[item.status]}</td>
+                <td role="cell" className="whitespace-nowrap max-sm:text-xs max-sm:text-muted">
+                  {paymentRequestStatusLabels[item.status]}
+                  {item.hasPendingTransfer && <span className="ml-2 rounded-full bg-brand-soft px-2 py-1 text-xs font-medium text-brand">待核对</span>}
+                </td>
                 <td role="cell" className="whitespace-nowrap max-sm:text-right max-sm:text-xs max-sm:text-muted"><time dateTime={item.createdAt}>{creationDate.format(new Date(item.createdAt))}</time></td>
               </tr>
             ))}

@@ -2,6 +2,10 @@ import express, { type Request, type Response } from "express";
 import { prisma } from "./db.ts";
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
 import { auth } from "./auth.ts";
+import {
+  confirmBankTransfer, formatTransferReference, getPaymentProgress, isPaymentToken,
+  isPositiveUsdAmount, readPublicBankTransfer, reportBankTransfer,
+} from "./bank-transfers.ts";
 
 const app = express();
 
@@ -137,6 +141,7 @@ app.get("/api/v1/companies/:companyId/payment-requests", async (req, res) => {
           paymentCurrency: true,
           status: true,
           createdAt: true,
+          _count: { select: { payments: { where: { status: "PENDING" } } } },
         },
       },
     },
@@ -148,9 +153,10 @@ app.get("/api/v1/companies/:companyId/payment-requests", async (req, res) => {
   }
 
   res.json({
-    paymentRequests: company.paymentRequests.slice(0, pageSize).map((paymentRequest) => ({
+    paymentRequests: company.paymentRequests.slice(0, pageSize).map(({ _count, ...paymentRequest }) => ({
       ...paymentRequest,
       requestedAmount: paymentRequest.requestedAmount.toFixed(),
+      hasPendingTransfer: _count.payments > 0,
     })),
     pagination: { page, pageSize, hasNextPage: page < maxPage && company.paymentRequests.length > pageSize },
   });
@@ -202,11 +208,7 @@ app.post(
     }
 
     // Decimal(18, 6) 最多存 12 位整数。USD 金额最多两位小数，全程用字符串校验。
-    if (
-      typeof requestedAmount !== "string" ||
-      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(requestedAmount) ||
-      !/[1-9]/.test(requestedAmount)
-    ) {
+    if (!isPositiveUsdAmount(requestedAmount)) {
       res.status(400).json({ code: "INVALID_AMOUNT" });
       return;
     }
@@ -282,6 +284,8 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
     },
     select: {
       id: true,
+      publicToken: true,
+      bankTransferReference: true,
       requestedAmount: true,
       paymentCurrency: true,
       settlementCurrency: true,
@@ -289,6 +293,10 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
       expiresAt: true,
       createdAt: true,
       updatedAt: true,
+      payments: {
+        orderBy: [{ reportedAt: "desc" }, { id: "desc" }],
+        select: { id: true, status: true, amount: true, currency: true, reportedAt: true, confirmedAt: true },
+      },
     },
   });
 
@@ -297,12 +305,73 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
     return;
   }
 
+  const { publicToken, bankTransferReference, payments, ...detail } = paymentRequest;
+  const paymentProgress = getPaymentProgress(detail.requestedAmount, payments);
+  const canShare = detail.status === "OPEN" &&
+    detail.paymentCurrency === "USD" && detail.settlementCurrency === "USDC" &&
+    (!detail.expiresAt || detail.expiresAt.getTime() > Date.now());
+
   res.json({
     paymentRequest: {
-      ...paymentRequest,
-      requestedAmount: paymentRequest.requestedAmount.toFixed(),
+      ...detail,
+      requestedAmount: detail.requestedAmount.toFixed(),
+      publicPaymentPath: canShare ? `/pay/${publicToken}` : null,
+      transferReference: formatTransferReference(bankTransferReference),
+      hasPendingTransfer: paymentProgress.hasPendingTransfer,
+      paymentProgress,
+      payments: payments.map((payment) => ({ ...payment, amount: payment.amount?.toFixed() ?? null })),
     },
   });
 });
+
+app.post("/api/v1/companies/:companyId/payment-requests/:id/payments/:paymentId/confirm", express.json(), async (req, res) => {
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const body: unknown = req.body;
+  const amount = body && typeof body === "object" && "amount" in body ? body.amount : undefined;
+  if (!isPositiveUsdAmount(amount)) {
+    res.status(400).json({ code: "INVALID_AMOUNT" });
+    return;
+  }
+
+  const { companyId, id, paymentId } = req.params;
+  const result = await confirmBankTransfer({ companyId, requestId: id, paymentId, userId: session.user.id, amount });
+  if (result === "not-found") {
+    res.status(404).json({ code: "PAYMENT_REQUEST_NOT_FOUND" });
+    return;
+  }
+  if (result === "not-pending") {
+    res.status(409).json({ code: "PAYMENT_NOT_PENDING" });
+    return;
+  }
+  res.json({ status: "CONFIRMED" });
+});
+
+async function publicPaymentHandler(req: Request<{ token: string }>, res: Response) {
+  res.set({
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+  });
+
+  const { token } = req.params;
+  if (!isPaymentToken(token)) {
+    res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
+    return;
+  }
+
+  const paymentRequest = req.method === "POST" ? await reportBankTransfer(token) : await readPublicBankTransfer(token);
+
+  if (!paymentRequest) {
+    res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
+    return;
+  }
+
+  res.json({ paymentRequest });
+}
+
+app.get("/api/v1/public/pay/:token", publicPaymentHandler);
+app.post("/api/v1/public/pay/:token/report-transfer", publicPaymentHandler);
 
 export { app };

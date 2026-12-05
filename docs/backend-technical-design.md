@@ -324,6 +324,8 @@ ProviderEvent
 
 一个 1,000 USD 的收款请求可能分别收到 600 USD 和 400 USD，两条记录都应保留。
 
+银行 USD 演示流程先由客户申报转账。此时记录为 `PENDING`，确认金额为空。具有所在企业收款权限的商户用转账参考号核对，并填写本次模拟到账金额后，记录转为 `CONFIRMED`。累计到账只计算已确认记录。
+
 必须区分：
 
 - 请求金额
@@ -467,8 +469,13 @@ V1 采用：
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/v1/public/pay/:token` | 获取有限的公开付款信息 |
+| POST | `/api/v1/public/pay/:token/report-transfer` | 申报已转账，返回待核对或当前到账进度 |
 
 C 端不返回商户内部用户、账户权限、完整资金流水及无关敏感数据。
+
+受保护的商户详情可返回 `publicPaymentPath`。公开链接使用独立的随机 UUID，并支持当前 USD → USDC 演示方向。公开接口返回应付金额、付款币种、可选到期时间、独立的转账参考号和到账进度。无效、已关闭、已过期或所属企业已停用的链接统一返回 `404 PAYMENT_LINK_NOT_FOUND`，响应禁止缓存。
+
+商户列表通过 `hasPendingTransfer` 标示待核对请求，商户详情可读取付款记录。当前企业的 OWNER 或 FINANCE 可调用 `POST /api/v1/companies/:companyId/payment-requests/:id/payments/:paymentId/confirm`，请求体为以字符串表示的 `amount`。这是手工确认模拟到账的入口。
 
 ### 6.4 后续业务接口
 
