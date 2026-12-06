@@ -1,7 +1,7 @@
 import { prisma } from "./db.ts";
 import { Prisma } from "./generated/prisma/client.ts";
 
-const demoBank = "DEMO_BANK";
+export const demoBank = "DEMO_BANK";
 const direction = { paymentCurrency: "USD", settlementCurrency: "USDC" };
 
 export function isPositiveUsdAmount(value: unknown): value is string {

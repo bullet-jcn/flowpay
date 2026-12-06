@@ -6,6 +6,10 @@ import {
   confirmBankTransfer, formatTransferReference, getPaymentProgress, isPaymentToken,
   isPositiveUsdAmount, readPublicBankTransfer, reportBankTransfer,
 } from "./bank-transfers.ts";
+import {
+  canReadMerchantActivity, exportMerchantTransactions, maxActivityPage, merchantActivityScope,
+  parseActivityDates, readMerchantDashboard, readMerchantTransactions,
+} from "./merchant-activity.ts";
 
 const app = express();
 
@@ -102,6 +106,55 @@ app.get("/api/v1/companies/:companyId", async (req, res) => {
 
   res.json({ company: { ...membership.company, role: membership.role } });
 });
+
+app.get("/api/v1/companies/:companyId/dashboard", async (req, res) => {
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const scope = merchantActivityScope(req.params.companyId, session.user.id);
+  if (!await canReadMerchantActivity(scope)) {
+    res.status(403).json({ code: "COMPANY_ACCESS_DENIED" });
+    return;
+  }
+
+  res.json(await readMerchantDashboard(scope));
+});
+
+async function merchantTransactionsHandler(req: Request<{ companyId: string }>, res: Response, exportCsv: boolean) {
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const scope = merchantActivityScope(req.params.companyId, session.user.id);
+  if (!await canReadMerchantActivity(scope)) {
+    res.status(403).json({ code: "COMPANY_ACCESS_DENIED" });
+    return;
+  }
+
+  const { from, to, page: rawPage = "1" } = req.query;
+  const dates = parseActivityDates(from, to);
+  const page = exportCsv ? 1 : typeof rawPage === "string" && /^[1-9]\d*$/.test(rawPage) ? Number(rawPage) : NaN;
+  if (!dates || !Number.isSafeInteger(page) || page > maxActivityPage) {
+    res.status(400).json({ code: "INVALID_TRANSACTION_QUERY" });
+    return;
+  }
+
+  if (exportCsv) {
+    const csv = await exportMerchantTransactions(scope, dates);
+    if (csv === null) {
+      res.status(422).json({ code: "TRANSACTION_EXPORT_LIMIT_EXCEEDED" });
+      return;
+    }
+
+    res.set("Content-Disposition", 'attachment; filename="flowpay-demo-usd-receipts.csv"');
+    res.type("text/csv").send(csv);
+    return;
+  }
+
+  res.json(await readMerchantTransactions(scope, dates, page));
+}
+
+app.get("/api/v1/companies/:companyId/transactions", (req, res) => merchantTransactionsHandler(req, res, false));
+app.get("/api/v1/companies/:companyId/transactions/export", (req, res) => merchantTransactionsHandler(req, res, true));
 
 app.get("/api/v1/companies/:companyId/payment-requests", async (req, res) => {
   const session = await requireSession(req, res);
