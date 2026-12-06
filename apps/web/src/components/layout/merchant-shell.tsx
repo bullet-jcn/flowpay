@@ -19,7 +19,10 @@ export function MerchantShell({ children }: { children: ReactNode }) {
     <div className="merchant-shell">
       <a className="skip-link" href="#main-content">跳至主要内容</a>
       <aside className="merchant-sidebar" aria-label="商户工作区">
-        <div className="merchant-sidebar-brand"><Brand /></div>
+        <div className="merchant-sidebar-brand">
+          <Brand />
+          <p className="mt-1.5 hidden w-fit rounded-full bg-background px-4 py-1 text-xs font-medium text-muted md:block">V0.9 · 演示环境</p>
+        </div>
         <div className="merchant-company">
           {activeCompany ? (
             <select
@@ -39,8 +42,8 @@ export function MerchantShell({ children }: { children: ReactNode }) {
         </div>
         <MerchantNavigation />
         <div className="merchant-sidebar-footer">
-          <p className="truncate font-medium text-foreground" title={identity.user.email}>{identity.user.name}</p>
-          {activeCompany && <p className="mt-1 text-xs text-muted">{roleLabels[activeCompany.role]}</p>}
+          <p className="text-xs leading-5">所有到账记录均为模拟。<br />FlowPay 不托管资金。</p>
+          <p className="mt-6 truncate font-medium text-foreground" title={identity.user.email}>{identity.user.name}{activeCompany && ` · ${roleLabels[activeCompany.role]}`}</p>
         </div>
       </aside>
       <div className="merchant-workspace">
@@ -63,7 +66,10 @@ export function MerchantShell({ children }: { children: ReactNode }) {
               暂时无法退出登录，请重试。
             </p>
           )}
-          <PreviewNotice />
+          <PreviewNotice
+            title="演示环境 · 银行转账与到账均为模拟"
+            description="V0.9 支持模拟银行 USD 收款，资金不由 FlowPay 托管。"
+          />
           {children}
         </main>
       </div>

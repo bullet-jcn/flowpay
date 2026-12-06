@@ -30,6 +30,7 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
   const fixture = randomUUID();
   const companyA = `test-a-${fixture}`;
   const companyB = `test-b-${fixture}`;
+  const activityCompany = `test-activity-${fixture}`;
   const emails = [`owner-${fixture}@example.test`, `finance-${fixture}@example.test`];
   let fixturesStarted = false;
 
@@ -37,7 +38,7 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     try {
       if (server.listening) await new Promise((close) => server.close(close));
       if (fixturesStarted) {
-        const companyIds = { in: [companyA, companyB] };
+        const companyIds = { in: [companyA, companyB, activityCompany] };
         await prisma.$transaction([
           prisma.payment.deleteMany({ where: { paymentRequest: { companyId: companyIds } } }),
           prisma.paymentRequest.deleteMany({ where: { companyId: companyIds } }),
@@ -211,6 +212,64 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     assert.equal(first.pagination.hasNextPage, true);
     assert.equal(second.pagination.hasNextPage, false);
     assert.deepEqual(closed.paymentRequests.map((item) => item.id), ids.slice(20));
+  });
+
+  await t.test("merchant activity aggregates only confirmed demo receipts and exports the filtered company data", async () => {
+    await prisma.company.create({ data: { id: activityCompany, name: "Test Activity" } });
+    await prisma.companyMember.create({ data: { companyId: activityCompany, userId: owner.id, role: "OWNER" } });
+    const base = `/api/v1/companies/${activityCompany}`;
+    const options = { cookie: owner.cookie };
+    const emptyDashboard = await expectJson(request(`${base}/dashboard`, options), 200);
+    assert.deepEqual(emptyDashboard, {
+      confirmedAmount: "0", confirmedPaymentCount: 0, pendingRequestCount: 0, recentPayments: [], pendingTransfers: [],
+    });
+
+    const paymentRequest = await prisma.paymentRequest.create({ data: {
+      ...validRequest, requestedAmount: "500", companyId: activityCompany, createdById: owner.id,
+    } });
+    const receipt = {
+      paymentRequestId: paymentRequest.id, provider: "DEMO_BANK", currency: "USD", status: "CONFIRMED", confirmedById: owner.id,
+    };
+    const sameTime = new Date("2035-06-01T16:00:00.000Z");
+    const sameDay = Array.from({ length: 21 }, (_, index) => ({
+      ...receipt, id: `${fixture}-activity-${String(index).padStart(2, "0")}`, amount: "10.25", confirmedAt: sameTime,
+    }));
+    await prisma.payment.createMany({ data: [
+      ...sameDay,
+      { ...receipt, amount: "50.25", confirmedAt: new Date("2035-06-01T15:59:59.999Z") },
+      { ...receipt, amount: "50.25", confirmedAt: new Date("2035-06-02T16:00:00.000Z") },
+      { paymentRequestId: paymentRequest.id, provider: "DEMO_BANK", currency: "USD" },
+    ] });
+
+    const dashboard = await expectJson(request(`${base}/dashboard`, options), 200);
+    assert.equal(dashboard.confirmedAmount, "315.75");
+    assert.equal(dashboard.confirmedPaymentCount, 23);
+    assert.equal(dashboard.pendingRequestCount, 1);
+    assert.equal(dashboard.recentPayments.length, 5);
+    assert.equal(dashboard.pendingTransfers[0].paymentRequestId, paymentRequest.id);
+
+    const filter = "?from=2035-06-02&to=2035-06-02";
+    const first = await expectJson(request(`${base}/transactions${filter}`, options), 200);
+    const second = await expectJson(request(`${base}/transactions${filter}&page=2`, options), 200);
+    assert.deepEqual(first.transactions.map((item) => item.id), sameDay.slice(1).reverse().map((item) => item.id));
+    assert.equal(second.transactions[0].id, sameDay[0].id);
+    assert.deepEqual(first.pagination, { page: 1, pageSize: 20, hasNextPage: true });
+    assert.equal(second.pagination.hasNextPage, false);
+    await expectJson(request(`${base}/transactions?from=2035-02-30`, options), 400);
+    await expectJson(request(`${base}/transactions?from=2035-06-04&to=2035-06-02`, options), 400);
+    await expectJson(request(`${base}/dashboard`), 401);
+    for (const path of ["/dashboard", "/transactions", "/transactions/export"]) {
+      await expectJson(request(`${base}${path}`, { cookie: finance.cookie }), 403);
+    }
+
+    const exportResponse = await request(`${base}/transactions/export${filter}`, options);
+    assert.equal(exportResponse.status, 200);
+    assert.match(exportResponse.headers.get("content-type"), /text\/csv/);
+    assert.match(exportResponse.headers.get("content-disposition"), /attachment/);
+    const csv = await exportResponse.text();
+    assert.equal(csv.trimEnd().split("\r\n").length, 22);
+    assert.match(csv, /"USD","10.25","模拟银行到账"/);
+    assert.equal(csv.includes("50.25"), false);
   });
 
   await t.test("company isolation covers reads, writes and revoked membership", async () => {

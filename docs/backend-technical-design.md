@@ -487,10 +487,13 @@ M2：
 
 M3：
 
-- Dashboard 汇总
-- 待办事项
-- 资金活动与流水
-- CSV 导出
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/v1/companies/:companyId/dashboard` | 模拟银行 USD 的累计已确认金额、笔数、近期到账和待核对请求 |
+| GET | `/api/v1/companies/:companyId/transactions` | 按当前企业查询已确认的模拟银行 USD 到账 |
+| GET | `/api/v1/companies/:companyId/transactions/export` | 导出同一筛选范围内的已确认记录 |
+
+总览金额由已确认的付款记录汇总。流水采用 UTC+8 自然日，`from` 和 `to` 均为可选的 `YYYY-MM-DD`，包含开始日和结束日。列表按确认时间和付款 ID 倒序，每页 20 条。CSV 时间为 UTC，最多导出 5,000 条。上述接口校验有效企业成员关系。
 
 Provider 模拟触发接口必须限制在受控演示或开发环境中，不能被公开匿名调用。
 

@@ -1,16 +1,17 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { PageHeader } from "@/components/ui/page-header";
-import { PlaceholderPanel } from "@/components/ui/placeholder-panel";
+import { MerchantTransactions } from "./merchant-transactions";
 
 export const metadata: Metadata = { title: "资金流水" };
 
 export default function TransactionsPage() {
   return (
     <>
-      <PageHeader title="资金流水" description="付款与结算等资金活动的展示区域。" />
-      <PlaceholderPanel title="资金活动记录">
-        <p>流水查询与导出尚未接入，当前不展示任何资金记录。</p>
-      </PlaceholderPanel>
+      <PageHeader title="资金流水" description="查看和导出当前企业的模拟银行到账。日期筛选以 UTC+8 为准。" />
+      <Suspense fallback={<p className="text-muted" role="status">正在加载到账记录…</p>}>
+        <MerchantTransactions />
+      </Suspense>
     </>
   );
 }
