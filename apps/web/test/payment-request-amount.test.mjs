@@ -22,6 +22,11 @@ test("invalid payment request amounts are rejected", () => {
   }
 });
 
+test("USDC payment request amounts preserve up to six decimals", () => {
+  assert.equal(normalizePaymentRequestAmount("2.980001", 6), "2.980001");
+  assert.equal(normalizePaymentRequestAmount("2.9800001", 6), null);
+});
+
 test("display adds grouping and minimum decimals while preserving precision", () => {
   assert.equal(formatRequestedAmount("1000"), "1,000.00");
   assert.equal(formatRequestedAmount("125.5"), "125.50");

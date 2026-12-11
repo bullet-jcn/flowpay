@@ -3,31 +3,35 @@
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { isAddress, zeroAddress } from "viem";
 import { useMerchantSession } from "@/components/auth/merchant-session";
 import { formatRequestedAmount, normalizePaymentRequestAmount } from "../payment-request-display";
 
-type Submission = { amount: string; idempotencyKey: string };
-type Draft =
-  | { step: "edit"; amount: string }
-  | { step: "review"; amount: string; idempotencyKey?: string };
+type Terms = { amount: string; direction: "bank" | "sepolia"; recipient: string };
+type Submission = Terms & { idempotencyKey: string };
+type Draft = Terms & ({ step: "edit" } | { step: "review"; idempotencyKey?: string });
 
 const panelClassName = "rounded-(--radius-panel) border border-line bg-surface";
 const secondaryActionClassName = "inline-flex min-h-11 items-center justify-center rounded-lg border border-line bg-surface px-5 font-medium outline-brand hover:bg-brand-soft focus-visible:outline-2 sm:min-w-32";
+const directions = [{ key: "bank", label: "银行 USD → USDC" }, { key: "sepolia", label: "测试网 USDC → 模拟 USD" }] as const;
 
 function loadDraft(storageKey: string): Draft {
   try {
     const saved: Partial<Submission> | null = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+    const direction = saved?.direction === "sepolia" ? "sepolia" : "bank";
+    const recipient = typeof saved?.recipient === "string" ? saved.recipient : "";
     if (
-      typeof saved?.amount === "string" && normalizePaymentRequestAmount(saved.amount) === saved.amount &&
+      typeof saved?.amount === "string" && normalizePaymentRequestAmount(saved.amount, direction === "sepolia" ? 6 : 2) === saved.amount &&
+      (direction === "bank" || isAddress(recipient)) &&
       typeof saved.idempotencyKey === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(saved.idempotencyKey)
     ) {
-      return { step: "review", amount: saved.amount, idempotencyKey: saved.idempotencyKey };
+      return { step: "review", amount: saved.amount, direction, recipient, idempotencyKey: saved.idempotencyKey };
     }
   } catch {
     // A draft can still be created when browser storage is unavailable.
   }
 
-  return { step: "edit", amount: "" };
+  return { step: "edit", amount: "", direction: "bank", recipient: "" };
 }
 
 function saveSubmission(storageKey: string, submission: Submission | null) {
@@ -61,6 +65,11 @@ function PaymentRequestForm({
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const request = useRef<AbortController | null>(null);
+  const isSepolia = draft.direction === "sepolia";
+  const paymentCurrency = isSepolia ? "USDC" : "USD";
+  const settlementCurrency = isSepolia ? "USD" : "USDC";
+  const method = isSepolia ? "Ethereum Sepolia 测试网 USDC" : "模拟银行 USD";
+  const maxDecimals = isSepolia ? 6 : 2;
 
   useEffect(() => () => {
     request.current?.abort();
@@ -73,13 +82,18 @@ function PaymentRequestForm({
     setMessage("");
 
     if (draft.step === "edit") {
-      const amount = normalizePaymentRequestAmount(draft.amount);
+      const amount = normalizePaymentRequestAmount(draft.amount, maxDecimals);
       if (amount === null) {
-        setMessage("请输入大于 0 的金额，最多 12 位整数和两位小数。");
+        setMessage(`请输入大于 0 的金额，最多 12 位整数和 ${maxDecimals} 位小数。`);
+        return;
+      }
+      const recipient = draft.recipient.trim();
+      if (isSepolia && (!isAddress(recipient) || recipient.toLowerCase() === zeroAddress)) {
+        setMessage("请输入有效的 Sepolia 测试收款地址。");
         return;
       }
 
-      setDraft({ step: "review", amount });
+      setDraft({ ...draft, step: "review", amount, recipient });
       return;
     }
 
@@ -92,7 +106,7 @@ function PaymentRequestForm({
     try {
       const idempotencyKey = draft.idempotencyKey ?? crypto.randomUUID();
       // 请求可能已入库但响应丢失，发送前记下金额和键，刷新后仍可重试。
-      saveSubmission(storageKey, { amount: draft.amount, idempotencyKey });
+      saveSubmission(storageKey, { amount: draft.amount, direction: draft.direction, recipient: draft.recipient, idempotencyKey });
       setDraft({ ...draft, idempotencyKey });
 
       const response = await fetch(`/api/v1/companies/${encodeURIComponent(company.id)}/payment-requests`, {
@@ -100,8 +114,9 @@ function PaymentRequestForm({
         headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
           requestedAmount: draft.amount,
-          paymentCurrency: "USD",
-          settlementCurrency: "USDC",
+          paymentCurrency,
+          settlementCurrency,
+          ...(isSepolia && { sepoliaRecipient: draft.recipient }),
         }),
         signal: controller.signal,
       });
@@ -120,8 +135,8 @@ function PaymentRequestForm({
 
       if (response.status === 400 || response.status === 409) {
         saveSubmission(storageKey, null);
-        setDraft({ step: "edit", amount: draft.amount });
-        setMessage(response.status === 409 ? "本次提交发生冲突，请核对后重新提交。" : "请核对收款金额后重新提交。");
+        setDraft({ step: "edit", amount: draft.amount, direction: draft.direction, recipient: draft.recipient });
+        setMessage("请核对收款信息后重新提交。");
         return;
       }
 
@@ -149,8 +164,8 @@ function PaymentRequestForm({
 
   const reviewing = draft.step === "review";
   const submitLabel = reviewing ? (draft.idempotencyKey ? "重试提交" : "确认创建") : "下一步 · 核对信息";
-  const normalizedDraftAmount = normalizePaymentRequestAmount(draft.amount);
-  const formattedAmount = normalizedDraftAmount ? `${formatRequestedAmount(normalizedDraftAmount)} USD` : "—";
+  const normalizedDraftAmount = normalizePaymentRequestAmount(draft.amount, maxDecimals);
+  const formattedAmount = normalizedDraftAmount ? `${formatRequestedAmount(normalizedDraftAmount)} ${paymentCurrency}` : "—";
 
   return (
     <form
@@ -172,10 +187,13 @@ function PaymentRequestForm({
             <section className={`${panelClassName} p-4`} aria-labelledby="payment-direction-heading">
               <h2 id="payment-direction-heading" className="mb-3 text-sm text-muted">付款 → 结算</h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                <p className="flex min-h-11 items-center justify-center rounded-lg bg-brand px-3 text-center font-medium text-white">银行 USD → USDC</p>
-                <p className="flex min-h-11 flex-wrap items-center justify-center gap-x-2 rounded-lg border border-line bg-background px-3 py-2 text-center font-medium text-muted">
-                  USDC → 美元 <span className="text-xs font-normal">待开放</span>
-                </p>
+                {directions.map(({ key, label }) => (
+                  <button key={key} type="button" aria-pressed={draft.direction === key}
+                    className="min-h-11 cursor-pointer rounded-lg border border-line bg-background px-3 py-2 text-center font-medium aria-pressed:border-brand aria-pressed:bg-brand aria-pressed:text-white"
+                    onClick={() => { setDraft({ ...draft, step: "edit", direction: key }); setMessage(""); }}>
+                    {label}
+                  </button>
+                ))}
               </div>
             </section>
 
@@ -193,18 +211,28 @@ function PaymentRequestForm({
                   aria-invalid={Boolean(message && normalizedDraftAmount === null) || undefined}
                   aria-describedby={message ? "amount-hint payment-request-form-message" : "amount-hint"}
                   onChange={(event) => {
-                    setDraft({ step: "edit", amount: event.target.value });
+                    setDraft({ ...draft, step: "edit", amount: event.target.value });
                     setMessage("");
                   }}
                   className="min-h-11 min-w-0 flex-1 rounded-lg px-3 text-base tabular-nums outline-none placeholder:text-muted"
                 />
-                <span className="border-l border-line px-4 text-sm text-muted" aria-hidden="true">USD</span>
+                <span className="border-l border-line px-4 text-sm text-muted" aria-hidden="true">{paymentCurrency}</span>
               </div>
-              <p id="amount-hint" className="mt-2 text-sm text-muted">以 USD 填写大于 0 的金额，最多两位小数。</p>
+              <p id="amount-hint" className="mt-2 text-sm text-muted">以 {paymentCurrency} 填写大于 0 的金额，最多 {maxDecimals} 位小数。</p>
             </div>
 
+            {isSepolia && (
+              <label className="block font-medium">
+                Sepolia 测试收款地址
+                <input type="text" required value={draft.recipient} placeholder="0x…" autoComplete="off"
+                  spellCheck={false} className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal"
+                  aria-describedby="sepolia-recipient-hint"
+                  onChange={(event) => { setDraft({ ...draft, step: "edit", recipient: event.target.value }); setMessage(""); }} />
+                <span id="sepolia-recipient-hint" className="mt-2 block text-sm font-normal text-muted">同一个测试钱包地址可以用于多张收款单。</span>
+              </label>
+            )}
             <dl className="grid gap-5 [&_dt]:mb-2 [&_dt]:font-medium [&_dd]:rounded-lg [&_dd]:border [&_dd]:border-line [&_dd]:px-3 [&_dd]:py-3">
-              <div><dt>付款方式</dt><dd className="text-muted">模拟银行 USD</dd></div>
+              <div><dt>付款方式</dt><dd className="text-muted">{method}</dd></div>
               <div><dt>收款企业</dt><dd className="break-words text-muted">{company.name}</dd></div>
             </dl>
           </>
@@ -214,8 +242,9 @@ function PaymentRequestForm({
             <dl className="mt-5 grid gap-5 rounded-lg [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-1 [&_dd]:font-medium sm:grid-cols-2">
               <div><dt>收款企业</dt><dd className="break-words">{company.name}</dd></div>
               <div><dt>买家应付金额</dt><dd className="tabular-nums">{formattedAmount}</dd></div>
-              <div><dt>付款方式</dt><dd>模拟银行 USD</dd></div>
-              <div><dt>结算币种</dt><dd>USDC</dd></div>
+              <div><dt>付款方式</dt><dd>{method}</dd></div>
+              <div><dt>结算币种</dt><dd>{settlementCurrency}</dd></div>
+              {isSepolia && <div className="sm:col-span-2"><dt>测试收款地址</dt><dd className="break-all">{draft.recipient}</dd></div>}
             </dl>
           </section>
         )}
@@ -245,7 +274,7 @@ function PaymentRequestForm({
             type="button"
             className={`${secondaryActionClassName} cursor-pointer`}
             onClick={() => {
-              setDraft({ step: "edit", amount: draft.amount });
+              setDraft({ step: "edit", amount: draft.amount, direction: draft.direction, recipient: draft.recipient });
               setMessage("");
             }}
           >

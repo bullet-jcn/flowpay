@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
+import { concatHex, encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, toHex } from "viem";
 
 const require = createRequire(import.meta.url);
 const prismaPackage = require.resolve("prisma/package.json");
@@ -27,6 +28,24 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
   const { prisma } = await import("../src/db.ts");
   const server = createServer();
+  let sepoliaReceipt = null;
+  let sepoliaTransaction = null;
+  let sepoliaTimestamp = "0x0";
+  const blockHash = "0x" + "a".repeat(64);
+  const rpc = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { id, method } = JSON.parse(Buffer.concat(chunks).toString());
+    const results = {
+      eth_chainId: "0xaa36a7",
+      eth_getTransactionReceipt: sepoliaReceipt,
+      eth_getTransactionByHash: sepoliaTransaction,
+      eth_getBlockByNumber: { number: "0x1", hash: blockHash, timestamp: sepoliaTimestamp, transactions: [] },
+      eth_blockNumber: "0x2",
+    };
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result: results[method] }));
+  });
   const fixture = randomUUID();
   const companyA = `test-a-${fixture}`;
   const companyB = `test-b-${fixture}`;
@@ -37,9 +56,11 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
   t.after(async () => {
     try {
       if (server.listening) await new Promise((close) => server.close(close));
+      if (rpc.listening) await new Promise((close) => rpc.close(close));
       if (fixturesStarted) {
         const companyIds = { in: [companyA, companyB, activityCompany] };
         await prisma.$transaction([
+          prisma.settlement.deleteMany({ where: { payment: { paymentRequest: { companyId: companyIds } } } }),
           prisma.payment.deleteMany({ where: { paymentRequest: { companyId: companyIds } } }),
           prisma.paymentRequest.deleteMany({ where: { companyId: companyIds } }),
           prisma.companyMember.deleteMany({ where: { companyId: companyIds } }),
@@ -61,6 +82,9 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
   await once(server, "listening");
   const origin = `http://127.0.0.1:${server.address().port}`;
   process.env.BETTER_AUTH_URL = origin;
+  rpc.listen(0, "127.0.0.1");
+  await once(rpc, "listening");
+  process.env.SEPOLIA_RPC_URL = `http://127.0.0.1:${rpc.address().port}`;
   const { app } = await import("../src/app.ts");
   server.on("request", app);
 
@@ -151,6 +175,96 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     }
     assert.deepEqual(await expectJson(createPaymentRequest({ key: null }), 400), { code: "INVALID_IDEMPOTENCY_KEY" });
     assert.equal(await prisma.paymentRequest.count({ where: { companyId: companyA } }), before);
+  });
+
+  await t.test("USDC checkouts sharing an address and amount only confirm their own transactions", async () => {
+    const recipient = "0x" + "1".repeat(40);
+    const txHash = "0x" + "b".repeat(64);
+    const body = { requestedAmount: "2.98", paymentCurrency: "USDC", settlementCurrency: "USD", sepoliaRecipient: recipient };
+    assert.deepEqual(await expectJson(createPaymentRequest({ body: { ...body, sepoliaRecipient: "invalid" } }), 400),
+      { code: "INVALID_SEPOLIA_RECIPIENT" });
+    const key = randomUUID();
+    const { id } = await expectJson(createPaymentRequest({ body, key }), 201);
+    assert.deepEqual(await expectJson(createPaymentRequest({ body, key }), 201), { id });
+    const second = await expectJson(createPaymentRequest({ body }), 201);
+    assert.notEqual(second.id, id);
+    const legacy = await prisma.paymentRequest.create({
+      data: { ...body, companyId: companyA, createdById: owner.id },
+    });
+    await expectJson(request(`${requestsA}/${id}`, { cookie: finance.cookie }), 404);
+
+    const { paymentRequest } = await expectJson(request(`${requestsA}/${id}`, { cookie: owner.cookie }), 200);
+    const path = `/api/v1/public${paymentRequest.publicPaymentPath}`;
+    const publicRequest = (await expectJson(request(path), 200)).paymentRequest;
+    const { paymentRequest: secondRequest } = await expectJson(request(`${requestsA}/${second.id}`, { cookie: owner.cookie }), 200);
+    const secondPath = `/api/v1/public${secondRequest.publicPaymentPath}`;
+    const secondCheckout = (await expectJson(request(secondPath), 200)).paymentRequest;
+    const legacyPath = `/api/v1/public/pay/${legacy.publicToken}`;
+    assert.equal(publicRequest.merchantName, "Test A");
+    assert.equal(publicRequest.recipient, recipient);
+    assert.equal(secondCheckout.recipient, recipient);
+    assert.match(publicRequest.transferDataSuffix, /^0x[0-9a-f]{32}$/);
+    assert.match(secondCheckout.transferDataSuffix, /^0x[0-9a-f]{32}$/);
+    assert.notEqual(publicRequest.transferDataSuffix, secondCheckout.transferDataSuffix);
+    assert.equal((await expectJson(request(legacyPath), 200)).paymentRequest.transferDataSuffix, "0x");
+    assert.equal(publicRequest.confirmedTxHash, null);
+    assert.deepEqual(publicRequest.settlementQuote, {
+      currency: "USD", exchangeRate: "1", feePercent: "0.5", grossAmount: "2.98", feeAmount: "0.01", netAmount: "2.97",
+    });
+    await expectJson(request(`${path}/report-transfer`, { body: {} }), 404);
+    const submit = (checkoutPath = path, hash = txHash) => request(`${checkoutPath}/verify-usdc`, { body: { txHash: hash } });
+    assert.deepEqual(await expectJson(submit(), 202), { status: "PENDING" });
+    assert.equal(await prisma.settlement.count({ where: { payment: { paymentRequestId: id } } }), 0);
+
+    const sender = "0x" + "2".repeat(40);
+    const log = {
+      address: publicRequest.tokenContract,
+      data: encodeAbiParameters([{ type: "uint256" }], [2_980_000n]),
+      topics: encodeEventTopics({
+        abi: erc20Abi, eventName: "Transfer", args: { from: sender, to: recipient },
+      }),
+      logIndex: "0x0", blockNumber: "0x1", blockHash, transactionHash: txHash, transactionIndex: "0x0", removed: false,
+    };
+    const transferData = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [recipient, 2_980_000n] });
+    function mockMinedTransfer(hash, suffix) {
+      sepoliaReceipt = { transactionHash: hash, status: "0x1", logs: [{ ...log, transactionHash: hash }], blockHash, blockNumber: "0x1" };
+      sepoliaTransaction = {
+        hash, to: publicRequest.tokenContract, from: sender, blockHash, blockNumber: "0x1",
+        input: concatHex([transferData, suffix]), type: "0x2", value: "0x0",
+      };
+    }
+    mockMinedTransfer(txHash, publicRequest.transferDataSuffix);
+    assert.deepEqual(await expectJson(submit(), 422), { code: "SEPOLIA_TRANSFER_OUTSIDE_PAYMENT_WINDOW" });
+    const latestCreatedAt = Math.max(Date.parse(paymentRequest.createdAt), Date.parse(secondRequest.createdAt), +legacy.createdAt);
+    sepoliaTimestamp = toHex(Math.ceil(latestCreatedAt / 1000) + 1);
+    const mismatch = { code: "SEPOLIA_ORDER_REFERENCE_MISMATCH" };
+    assert.deepEqual(await expectJson(submit(secondPath), 422), mismatch);
+    assert.deepEqual(await expectJson(submit(legacyPath), 422), mismatch);
+
+    const confirmed = { status: "CONFIRMED", txHash };
+    const responses = await Promise.all([expectJson(submit(), 200), expectJson(submit(), 200)]);
+    assert.deepEqual(responses, [confirmed, confirmed]);
+    assert.equal((await expectJson(request(path), 200)).paymentRequest.confirmedTxHash, txHash);
+    const payment = await prisma.payment.findMany({ where: { paymentRequestId: id } });
+    assert.equal(payment.length, 1);
+    assert.equal(payment[0].amount.toFixed(), "2.98");
+    assert.equal(payment[0].confirmedById, null);
+    const settlements = await prisma.settlement.findMany({ where: { paymentId: payment[0].id } });
+    assert.equal(settlements.length, 1);
+    assert.equal(settlements[0].netAmount.toFixed(2), "2.97");
+    assert.equal(settlements[0].settledAt.toISOString(), payment[0].confirmedAt.toISOString());
+    const refreshed = (await expectJson(request(`${requestsA}/${id}`, { cookie: owner.cookie }), 200)).paymentRequest;
+    assert.deepEqual(refreshed.demoUsdSettlement, { ...publicRequest.settlementQuote, settledAt: settlements[0].settledAt.toISOString() });
+
+    const legacyHash = "0x" + "c".repeat(64);
+    mockMinedTransfer(legacyHash, "0x");
+    assert.deepEqual(await expectJson(submit(secondPath, legacyHash), 422), mismatch);
+    assert.deepEqual(await expectJson(submit(legacyPath, legacyHash), 200), { status: "CONFIRMED", txHash: legacyHash });
+
+    const secondHash = "0x" + "d".repeat(64);
+    mockMinedTransfer(secondHash, secondCheckout.transferDataSuffix);
+    assert.deepEqual(await expectJson(submit(secondPath, secondHash), 200), { status: "CONFIRMED", txHash: secondHash });
+    assert.equal((await expectJson(request(secondPath), 200)).paymentRequest.confirmedTxHash, secondHash);
   });
 
   await t.test("reported bank transfers become confirmed only after a merchant reviews the received amount", async () => {

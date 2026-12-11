@@ -7,16 +7,14 @@ export function PublicShell({ children }: { children: ReactNode }) {
     <div className="public-shell">
       <a className="skip-link" href="#main-content">跳至主要内容</a>
       <header className="public-header">
-        <Brand />
-        <span className="text-sm text-muted">付款页面预览</span>
+        <div className="[&_span]:text-[28px]"><Brand /></div>
+        <span className="text-sm text-muted">简体中文</span>
       </header>
       <main id="main-content" className="public-main" tabIndex={-1}>
-        <PreviewNotice />
+        <PreviewNotice title="演示环境 · 请勿转入真实资金"
+          description="银行收款和 USD 结算均为模拟。钱包付款仅使用 Ethereum Sepolia 测试币，资金由钱包直接转入收款地址。" />
         {children}
       </main>
-      <footer className="public-footer text-xs leading-5 text-muted">
-        FlowPay · 当前页面未开放付款操作
-      </footer>
     </div>
   );
 }

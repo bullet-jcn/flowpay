@@ -173,6 +173,14 @@ apps/web/src/
 
 统一请求层只处理认证传递、请求规范和通用错误分类。具体付款及结算错误由业务模块负责。
 
+### 服务端读取公开付款链接
+
+付款页在 Next.js 服务端用 `new URL(path, apiOrigin)` 拼接 Express 地址。动态路径先用 `encodeURIComponent(token)` 编码。
+
+- `cache: "no-store"` 让每次页面请求重新向 Express 查询付款状态。
+- `AbortSignal.timeout(5_000)` 给本次请求设定五秒超时，避免页面长时间等待。
+- `.catch(() => null)` 把网络错误或请求超时转换为可展示的加载失败状态。HTTP 404 和 500 仍由 `fetch` 返回响应，页面分别按状态码处理。
+
 ## 8. 模拟环境
 
 使用明确的模拟运行模式和独立模拟 Provider 接口。

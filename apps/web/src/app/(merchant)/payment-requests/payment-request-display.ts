@@ -5,13 +5,14 @@ export const paymentRequestDateTime = new Intl.DateTimeFormat("zh-CN", {
   timeStyle: "short",
 });
 
-export function normalizePaymentRequestAmount(input: string) {
+export function normalizePaymentRequestAmount(input: string, maxDecimals = 2) {
   const amount = input.trim();
-  if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(amount) || !/[1-9]/.test(amount)) {
+  if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/.test(amount) || !/[1-9]/.test(amount)) {
     return null;
   }
 
   const [whole, cents = ""] = amount.split(".");
+  if (cents.length > maxDecimals) return null;
   return `${whole}.${cents.padEnd(2, "0")}`;
 }
 

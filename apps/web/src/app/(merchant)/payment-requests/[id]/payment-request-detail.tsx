@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMerchantSession } from "@/components/auth/merchant-session";
-import { paymentRequestDateTime, paymentRequestStatusLabels } from "../payment-request-display";
+import type { DemoUsdSettlement } from "@/lib/demo-usd-settlement";
+import { paymentProgressLabels } from "@/lib/payment-progress";
+import { formatRequestedAmount, paymentRequestDateTime, paymentRequestStatusLabels } from "../payment-request-display";
 import { BankTransferReview, type BankTransferDetails } from "./bank-transfer-review";
 
 type PaymentRequest = BankTransferDetails & {
@@ -15,6 +17,8 @@ type PaymentRequest = BankTransferDetails & {
   createdAt: string;
   updatedAt: string;
   publicPaymentPath: string | null;
+  sepoliaRecipient: string | null;
+  demoUsdSettlement: DemoUsdSettlement | null;
 };
 
 type DetailState =
@@ -144,11 +148,42 @@ function DetailContent({ companyId, id }: { companyId: string; id: string }) {
       </dl>
       {request.publicPaymentPath && <PaymentLink path={request.publicPaymentPath} />}
     </section>
-    <BankTransferReview companyId={companyId} request={request} onRefresh={() => {
-      setState({ status: "loading" });
-      setAttempt((previous) => previous + 1);
-    }} />
+    {request.sepoliaRecipient ? (
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section className="rounded-(--radius-panel) border border-line bg-surface p-(--space-panel)">
+          <h2 className="text-xl font-semibold">测试网 USDC 到账</h2>
+          <p className="mt-3">{paymentProgressLabels[request.paymentProgress.status]} · 已确认 {request.paymentProgress.confirmedAmount} USDC</p>
+          <button type="button" className="mt-4 inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-line px-4"
+            onClick={() => setAttempt((previous) => previous + 1)}>刷新到账状态</button>
+        </section>
+        <DemoUsdSettlementPanel settlement={request.demoUsdSettlement} />
+      </div>
+    ) : (
+      <BankTransferReview companyId={companyId} request={request} onRefresh={() => {
+        setState({ status: "loading" });
+        setAttempt((previous) => previous + 1);
+      }} />
+    )}
     </>
+  );
+}
+
+function DemoUsdSettlementPanel({ settlement }: { settlement: DemoUsdSettlement | null }) {
+  return (
+    <section className="rounded-(--radius-panel) border border-line bg-surface p-(--space-panel)">
+      <h2 className="text-xl font-semibold">模拟 USD 结算</h2>
+      {settlement ? (
+        <>
+          <p className="mt-3 text-sm font-medium text-brand">模拟结算已完成</p>
+          <dl className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-sm [&_dt]:text-muted [&_dd]:text-right [&_dd]:tabular-nums">
+            <dt>结算总额</dt><dd>{formatRequestedAmount(settlement.grossAmount)} USD</dd>
+            <dt>商户手续费（{settlement.feePercent}%）</dt><dd>{formatRequestedAmount(settlement.feeAmount)} USD</dd>
+            <dt>净结算</dt><dd className="font-semibold">{formatRequestedAmount(settlement.netAmount)} USD</dd>
+            <dt>完成时间</dt><dd><time dateTime={settlement.settledAt}>{paymentRequestDateTime.format(new Date(settlement.settledAt))}</time></dd>
+          </dl>
+        </>
+      ) : <p className="mt-3 text-sm text-muted">链上付款确认后生成模拟结算。</p>}
+    </section>
   );
 }
 
