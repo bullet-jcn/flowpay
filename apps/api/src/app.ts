@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from "express";
+import { isHash } from "viem";
 import { prisma } from "./db.ts";
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
 import { auth } from "./auth.ts";
@@ -10,6 +11,9 @@ import {
   canReadMerchantActivity, exportMerchantTransactions, maxActivityPage, merchantActivityScope,
   parseActivityDates, readMerchantDashboard, readMerchantTransactions,
 } from "./merchant-activity.ts";
+import { confirmSepoliaCheckout, normalizeSepoliaRecipient, readPublicSepoliaCheckout, sepoliaDirection } from "./sepolia-checkout.ts";
+import { isPositiveUsdcAmount } from "./sepolia-usdc.ts";
+import { demoUsdSettlementSelect, serializeDemoUsdQuote } from "./demo-usd-settlement.ts";
 
 const app = express();
 
@@ -252,17 +256,23 @@ app.post(
       return;
     }
 
-    const { requestedAmount, paymentCurrency, settlementCurrency } =
+    const { requestedAmount, paymentCurrency, settlementCurrency, sepoliaRecipient: rawRecipient } =
       body as Record<string, unknown>;
 
-    if (paymentCurrency !== "USD" || settlementCurrency !== "USDC") {
+    const sepoliaCheckout = paymentCurrency === sepoliaDirection.paymentCurrency && settlementCurrency === sepoliaDirection.settlementCurrency;
+    if (!sepoliaCheckout && (paymentCurrency !== "USD" || settlementCurrency !== "USDC")) {
       res.status(400).json({ code: "UNSUPPORTED_CURRENCY_PAIR" });
       return;
     }
 
-    // Decimal(18, 6) 最多存 12 位整数。USD 金额最多两位小数，全程用字符串校验。
-    if (!isPositiveUsdAmount(requestedAmount)) {
+    const validateAmount = sepoliaCheckout ? isPositiveUsdcAmount : isPositiveUsdAmount;
+    if (!validateAmount(requestedAmount)) {
       res.status(400).json({ code: "INVALID_AMOUNT" });
+      return;
+    }
+    const sepoliaRecipient = sepoliaCheckout ? normalizeSepoliaRecipient(rawRecipient) : null;
+    if (sepoliaCheckout && !sepoliaRecipient) {
+      res.status(400).json({ code: "INVALID_SEPOLIA_RECIPIENT" });
       return;
     }
 
@@ -275,8 +285,10 @@ app.post(
           createdById: session.user.id,
           idempotencyKey,
           requestedAmount,
-          paymentCurrency,
-          settlementCurrency,
+          paymentCurrency: sepoliaCheckout ? "USDC" : "USD",
+          settlementCurrency: sepoliaCheckout ? "USD" : "USDC",
+          sepoliaRecipient,
+          sepoliaRequiresReference: sepoliaCheckout,
         },
         skipDuplicates: true,
         select: { id: true },
@@ -295,6 +307,7 @@ app.post(
           requestedAmount: true,
           paymentCurrency: true,
           settlementCurrency: true,
+          sepoliaRecipient: true,
         },
       });
 
@@ -306,7 +319,8 @@ app.post(
         existing.createdById !== session.user.id ||
         !existing.requestedAmount.equals(requestedAmount) ||
         existing.paymentCurrency !== paymentCurrency ||
-        existing.settlementCurrency !== settlementCurrency
+        existing.settlementCurrency !== settlementCurrency ||
+        existing.sepoliaRecipient !== sepoliaRecipient
       ) {
         res.status(409).json({ code: "IDEMPOTENCY_KEY_CONFLICT" });
         return;
@@ -339,6 +353,7 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
       id: true,
       publicToken: true,
       bankTransferReference: true,
+      sepoliaRecipient: true,
       requestedAmount: true,
       paymentCurrency: true,
       settlementCurrency: true,
@@ -348,7 +363,10 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
       updatedAt: true,
       payments: {
         orderBy: [{ reportedAt: "desc" }, { id: "desc" }],
-        select: { id: true, status: true, amount: true, currency: true, reportedAt: true, confirmedAt: true },
+        select: {
+          id: true, status: true, amount: true, currency: true, reportedAt: true, confirmedAt: true,
+          settlement: { select: demoUsdSettlementSelect },
+        },
       },
     },
   });
@@ -359,9 +377,11 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
   }
 
   const { publicToken, bankTransferReference, payments, ...detail } = paymentRequest;
+  const settlement = payments.find((payment) => payment.settlement)?.settlement;
   const paymentProgress = getPaymentProgress(detail.requestedAmount, payments);
-  const canShare = detail.status === "OPEN" &&
-    detail.paymentCurrency === "USD" && detail.settlementCurrency === "USDC" &&
+  const bankRequest = detail.paymentCurrency === "USD" && detail.settlementCurrency === "USDC";
+  const sepoliaRequest = detail.paymentCurrency === "USDC" && detail.settlementCurrency === "USD" && detail.sepoliaRecipient !== null;
+  const canShare = detail.status === "OPEN" && (bankRequest || sepoliaRequest) &&
     (!detail.expiresAt || detail.expiresAt.getTime() > Date.now());
 
   res.json({
@@ -372,7 +392,8 @@ app.get("/api/v1/companies/:companyId/payment-requests/:id", async (req, res) =>
       transferReference: formatTransferReference(bankTransferReference),
       hasPendingTransfer: paymentProgress.hasPendingTransfer,
       paymentProgress,
-      payments: payments.map((payment) => ({ ...payment, amount: payment.amount?.toFixed() ?? null })),
+      demoUsdSettlement: settlement ? { ...serializeDemoUsdQuote(settlement), settledAt: settlement.settledAt } : null,
+      payments: payments.map(({ settlement: _settlement, ...payment }) => ({ ...payment, amount: payment.amount?.toFixed() ?? null })),
     },
   });
 });
@@ -401,20 +422,24 @@ app.post("/api/v1/companies/:companyId/payment-requests/:id/payments/:paymentId/
   res.json({ status: "CONFIRMED" });
 });
 
-async function publicPaymentHandler(req: Request<{ token: string }>, res: Response) {
+function setPublicPaymentHeaders(res: Response) {
   res.set({
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Robots-Tag": "noindex, nofollow",
   });
+}
 
+async function publicPaymentHandler(req: Request<{ token: string }>, res: Response) {
+  setPublicPaymentHeaders(res);
   const { token } = req.params;
   if (!isPaymentToken(token)) {
     res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
     return;
   }
 
-  const paymentRequest = req.method === "POST" ? await reportBankTransfer(token) : await readPublicBankTransfer(token);
+  const paymentRequest = req.method === "POST" ? await reportBankTransfer(token) :
+    (await readPublicBankTransfer(token)) ?? (await readPublicSepoliaCheckout(token));
 
   if (!paymentRequest) {
     res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
@@ -426,5 +451,20 @@ async function publicPaymentHandler(req: Request<{ token: string }>, res: Respon
 
 app.get("/api/v1/public/pay/:token", publicPaymentHandler);
 app.post("/api/v1/public/pay/:token/report-transfer", publicPaymentHandler);
+
+app.post("/api/v1/public/pay/:token/verify-usdc", express.json({ limit: "1kb" }), async (req, res) => {
+  setPublicPaymentHeaders(res);
+  if (!isPaymentToken(req.params.token)) {
+    res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
+    return;
+  }
+  const txHash: unknown = req.body?.txHash;
+  if (typeof txHash !== "string" || !isHash(txHash)) {
+    res.status(400).json({ code: "INVALID_TRANSACTION_HASH" });
+    return;
+  }
+  const result = await confirmSepoliaCheckout(req.params.token, txHash);
+  res.status(result.status).json(result.body);
+});
 
 export { app };

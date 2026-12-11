@@ -126,6 +126,10 @@ model PaymentRequest {
   publicToken String @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// C 端可见的转账参考号，与付款链接的访问令牌分开。
   bankTransferReference String @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// 测试网收款地址允许用于多笔请求。
+  sepoliaRecipient String? @db.VarChar(42)
+  /// 新的测试网订单核对链上订单编号。历史订单兼容已发出的普通转账。
+  sepoliaRequiresReference Boolean @default(false)
 
   /// 下面两个字段是实际存进 PostgreSQL 的外键列。
   companyId   String
@@ -179,10 +183,29 @@ model Payment {
   reportedAt       DateTime      @default(now())
   confirmedAt      DateTime?
   confirmedById    String?
+  /// 首版每笔测试网交易只用于确认一个请求。
+  sepoliaTxHash    String?       @unique @db.VarChar(66)
 
   paymentRequest PaymentRequest @relation(fields: [paymentRequestId], references: [id], onDelete: Restrict)
   confirmedBy    User?          @relation(fields: [confirmedById], references: [id], onDelete: Restrict)
+  settlement     Settlement?
 
   @@index([paymentRequestId, reportedAt])
   @@map("payment")
+}
+
+model Settlement {
+  id          String   @id @default(cuid())
+  paymentId   String   @unique
+  currency    String
+  exchangeRate Decimal @db.Decimal(12, 6)
+  feeRate     Decimal  @db.Decimal(8, 6)
+  grossAmount Decimal  @db.Decimal(18, 2)
+  feeAmount   Decimal  @db.Decimal(18, 2)
+  netAmount   Decimal  @db.Decimal(18, 2)
+  settledAt   DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@map("settlement")
 }

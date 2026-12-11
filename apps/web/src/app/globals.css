@@ -259,12 +259,15 @@ a:focus-visible {
   min-height: 100dvh;
 }
 
-.public-header,
-.public-main,
-.public-footer {
-  width: min(100%, 1080px);
+.public-main {
+  width: min(100%, 1008px);
   margin-inline: auto;
-  padding: 24px var(--page-inset);
+  padding: 12px clamp(16px, 4vw, 24px) 40px;
+}
+
+.public-main > .preview-notice {
+  min-height: 76px;
+  padding: 14px 16px;
 }
 
 .public-header {
@@ -272,6 +275,9 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  width: min(100%, 1440px);
+  margin-inline: auto;
+  padding: 28px clamp(16px, 4.45vw, 64px) 24px;
 }
 
 /* M1 responsive behavior; 48rem is an implementation breakpoint. */

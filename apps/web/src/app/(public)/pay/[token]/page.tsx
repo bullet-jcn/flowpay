@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
 import type { PaymentProgress } from "@/lib/payment-progress";
 import { BankTransferStatus } from "./bank-transfer-status";
+import { SepoliaCheckout, type SepoliaCheckoutData } from "./sepolia-checkout";
 
 export const metadata: Metadata = {
   title: "付款信息",
@@ -10,9 +11,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-type PublicPaymentRequest = {
+type BankPaymentRequest = {
   requestedAmount: string;
-  paymentCurrency: string;
+  paymentCurrency: "USD";
   expiresAt: string | null;
   transferReference: string;
   paymentProgress: PaymentProgress;
@@ -34,7 +35,10 @@ export default async function PaymentPage({ params }: PageProps<"/pay/[token]">)
     return <PageHeader title="暂时无法加载付款信息" description="请稍后刷新链接重试。" />;
   }
 
-  const { paymentRequest }: { paymentRequest: PublicPaymentRequest } = await response.json();
+  const { paymentRequest }: { paymentRequest: BankPaymentRequest | SepoliaCheckoutData } = await response.json();
+  if (paymentRequest.paymentCurrency === "USDC") {
+    return <SepoliaCheckout key={token} token={token} paymentRequest={paymentRequest} />;
+  }
   return (
     <>
       <PageHeader title="付款信息" description="请核对商户提供的演示付款金额。" />
