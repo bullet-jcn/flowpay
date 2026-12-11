@@ -4,10 +4,10 @@ import { formatTransferReference } from "./bank-transfers.ts";
 import { prisma } from "./db.ts";
 import { demoUsdSettlementSelect, quoteDemoUsdSettlement, serializeDemoUsdQuote } from "./demo-usd-settlement.ts";
 import type { Prisma } from "./generated/prisma/client.ts";
-import { usdcContract, usdcDecimals, verifySepoliaUsdcTransfer } from "./sepolia-usdc.ts";
+import { sepoliaUsdc, usdcContract, usdcDecimals, verifySepoliaUsdcTransfer } from "./sepolia-usdc.ts";
 
 export const sepoliaDirection = { paymentCurrency: "USDC", settlementCurrency: "USD" };
-const provider = "SEPOLIA_USDC";
+const provider = sepoliaUsdc;
 const client = createPublicClient({
   chain: sepolia,
   transport: http(process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com", {

@@ -21,7 +21,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
       <aside className="merchant-sidebar" aria-label="商户工作区">
         <div className="merchant-sidebar-brand">
           <Brand />
-          <p className="mt-1.5 hidden w-fit rounded-full bg-background px-4 py-1 text-xs font-medium text-muted md:block">V0.9 · 演示环境</p>
+          <p className="mt-1.5 hidden w-fit rounded-full bg-background px-4 py-1 text-xs font-medium text-muted md:block">V1.0 · 演示环境</p>
         </div>
         <div className="merchant-company">
           {activeCompany ? (
@@ -42,7 +42,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
         </div>
         <MerchantNavigation />
         <div className="merchant-sidebar-footer">
-          <p className="text-xs leading-5">所有到账记录均为模拟。<br />FlowPay 不托管资金。</p>
+          <p className="text-xs leading-5">银行到账和 USD 结算为模拟。<br />FlowPay 不托管资金。</p>
           <p className="mt-6 truncate font-medium text-foreground" title={identity.user.email}>{identity.user.name}{activeCompany && ` · ${roleLabels[activeCompany.role]}`}</p>
         </div>
       </aside>
@@ -67,8 +67,8 @@ export function MerchantShell({ children }: { children: ReactNode }) {
             </p>
           )}
           <PreviewNotice
-            title="演示环境 · 银行转账与到账均为模拟"
-            description="V0.9 支持模拟银行 USD 收款，资金不由 FlowPay 托管。"
+            title="演示环境 · 请勿转入真实资金"
+            description="银行到账与 USD 结算均为模拟。钱包付款仅使用 Ethereum Sepolia 测试网 USDC。"
           />
           {children}
         </main>

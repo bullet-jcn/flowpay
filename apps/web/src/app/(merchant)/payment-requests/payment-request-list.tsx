@@ -137,7 +137,7 @@ export function PaymentRequestList() {
 
       <aside className="preview-notice mt-8" aria-label="状态说明">
         <strong className="block font-medium">付款与结算分别追踪</strong>
-        <p>列表显示请求是否开放。付款和结算进度待接入。</p>
+        <p>打开收款请求详情可查看已到账金额和该笔请求的结算进度。</p>
       </aside>
     </section>
   );

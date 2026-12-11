@@ -73,3 +73,20 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Smoke-test the production build
+        env:
+          NODE_ENV: production
+          DATABASE_URL: postgresql://flowpay:flowpay-ci-test@127.0.0.1:5432/flowpay_test?schema=public
+          BETTER_AUTH_URL: http://127.0.0.1:3000
+        run: |
+          export BETTER_AUTH_SECRET="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+          node apps/api/dist/server.js > "$RUNNER_TEMP/flowpay-api.log" 2>&1 &
+          api_pid=$!
+          (cd apps/web && exec node node_modules/next/dist/bin/next start --hostname 127.0.0.1) > "$RUNNER_TEMP/flowpay-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          node scripts/check-release.mjs http://127.0.0.1:3000 || {
+            cat "$RUNNER_TEMP/flowpay-api.log" "$RUNNER_TEMP/flowpay-web.log"
+            exit 1
+          }

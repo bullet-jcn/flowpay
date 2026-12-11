@@ -31,13 +31,14 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
   let sepoliaReceipt = null;
   let sepoliaTransaction = null;
   let sepoliaTimestamp = "0x0";
+  let sepoliaChainId = "0xaa36a7";
   const blockHash = "0x" + "a".repeat(64);
   const rpc = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const { id, method } = JSON.parse(Buffer.concat(chunks).toString());
     const results = {
-      eth_chainId: "0xaa36a7",
+      eth_chainId: sepoliaChainId,
       eth_getTransactionReceipt: sepoliaReceipt,
       eth_getTransactionByHash: sepoliaTransaction,
       eth_getBlockByNumber: { number: "0x1", hash: blockHash, timestamp: sepoliaTimestamp, transactions: [] },
@@ -213,6 +214,20 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     });
     await expectJson(request(`${path}/report-transfer`, { body: {} }), 404);
     const submit = (checkoutPath = path, hash = txHash) => request(`${checkoutPath}/verify-usdc`, { body: { txHash: hash } });
+    const malformed = await fetch(`${origin}${path}/verify-usdc`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{", signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.headers.get("cache-control"), "no-store");
+    const requestId = malformed.headers.get("x-request-id");
+    assert.match(requestId, /^[\da-f-]{36}$/);
+    assert.deepEqual(await malformed.json(), { code: "INVALID_REQUEST", requestId });
+    const oversized = await request(`${path}/verify-usdc`, { body: { txHash: "0".repeat(1_200) } });
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).code, "PAYLOAD_TOO_LARGE");
+    sepoliaChainId = "0x1";
+    assert.deepEqual(await expectJson(submit(), 503), { code: "SEPOLIA_UNAVAILABLE" });
+    sepoliaChainId = "0xaa36a7";
     assert.deepEqual(await expectJson(submit(), 202), { status: "PENDING" });
     assert.equal(await prisma.settlement.count({ where: { payment: { paymentRequestId: id } } }), 0);
 
@@ -328,14 +343,15 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     assert.deepEqual(closed.paymentRequests.map((item) => item.id), ids.slice(20));
   });
 
-  await t.test("merchant activity aggregates only confirmed demo receipts and exports the filtered company data", async () => {
+  await t.test("merchant activity keeps USD bank receipts, USDC and USD settlement separate", async () => {
     await prisma.company.create({ data: { id: activityCompany, name: "Test Activity" } });
     await prisma.companyMember.create({ data: { companyId: activityCompany, userId: owner.id, role: "OWNER" } });
     const base = `/api/v1/companies/${activityCompany}`;
     const options = { cookie: owner.cookie };
     const emptyDashboard = await expectJson(request(`${base}/dashboard`, options), 200);
     assert.deepEqual(emptyDashboard, {
-      confirmedAmount: "0", confirmedPaymentCount: 0, pendingRequestCount: 0, recentPayments: [], pendingTransfers: [],
+      confirmedAmount: "0", confirmedPaymentCount: 0, confirmedUsdcAmount: "0", confirmedUsdcCount: 0,
+      demoUsdNetAmount: "0", demoUsdSettlementCount: 0, pendingRequestCount: 0, recentPayments: [], pendingTransfers: [],
     });
 
     const paymentRequest = await prisma.paymentRequest.create({ data: {
@@ -354,10 +370,27 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
       { ...receipt, amount: "50.25", confirmedAt: new Date("2035-06-02T16:00:00.000Z") },
       { paymentRequestId: paymentRequest.id, provider: "DEMO_BANK", currency: "USD" },
     ] });
+    const usdcOrder = await prisma.paymentRequest.create({ data: {
+      companyId: activityCompany, createdById: owner.id, requestedAmount: "75.000001",
+      paymentCurrency: "USDC", settlementCurrency: "USD",
+    } });
+    const usdcReceipt = await prisma.payment.create({ data: {
+      paymentRequestId: usdcOrder.id, provider: "SEPOLIA_USDC", currency: "USDC",
+      amount: "75.000001", status: "CONFIRMED", confirmedAt: new Date("2035-06-02T02:00:00.000Z"),
+      sepoliaTxHash: "0x" + randomBytes(32).toString("hex"),
+      settlement: { create: {
+        currency: "USD", exchangeRate: "1", feeRate: "0.005", grossAmount: "75",
+        feeAmount: "0.38", netAmount: "74.62",
+      } },
+    } });
 
     const dashboard = await expectJson(request(`${base}/dashboard`, options), 200);
     assert.equal(dashboard.confirmedAmount, "315.75");
     assert.equal(dashboard.confirmedPaymentCount, 23);
+    assert.equal(dashboard.confirmedUsdcAmount, "75.000001");
+    assert.equal(dashboard.confirmedUsdcCount, 1);
+    assert.equal(dashboard.demoUsdNetAmount, "74.62");
+    assert.equal(dashboard.demoUsdSettlementCount, 1);
     assert.equal(dashboard.pendingRequestCount, 1);
     assert.equal(dashboard.recentPayments.length, 5);
     assert.equal(dashboard.pendingTransfers[0].paymentRequestId, paymentRequest.id);
@@ -365,8 +398,9 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     const filter = "?from=2035-06-02&to=2035-06-02";
     const first = await expectJson(request(`${base}/transactions${filter}`, options), 200);
     const second = await expectJson(request(`${base}/transactions${filter}&page=2`, options), 200);
-    assert.deepEqual(first.transactions.map((item) => item.id), sameDay.slice(1).reverse().map((item) => item.id));
-    assert.equal(second.transactions[0].id, sameDay[0].id);
+    assert.deepEqual(first.transactions.map((item) => item.id), [usdcReceipt.id, ...sameDay.slice(2).reverse().map((item) => item.id)]);
+    assert.deepEqual(first.transactions[0].settlement, { currency: "USD", netAmount: "74.62" });
+    assert.deepEqual(second.transactions.map((item) => item.id), [sameDay[1].id, sameDay[0].id]);
     assert.deepEqual(first.pagination, { page: 1, pageSize: 20, hasNextPage: true });
     assert.equal(second.pagination.hasNextPage, false);
     await expectJson(request(`${base}/transactions?from=2035-02-30`, options), 400);
@@ -381,8 +415,9 @@ test("payment requests use real sessions and PostgreSQL", { timeout: 60_000 }, a
     assert.match(exportResponse.headers.get("content-type"), /text\/csv/);
     assert.match(exportResponse.headers.get("content-disposition"), /attachment/);
     const csv = await exportResponse.text();
-    assert.equal(csv.trimEnd().split("\r\n").length, 22);
+    assert.equal(csv.trimEnd().split("\r\n").length, 23);
     assert.match(csv, /"USD","10.25","模拟银行到账"/);
+    assert.match(csv, /"USDC","75.000001","Sepolia 测试网到账","USD","74.62"/);
     assert.equal(csv.includes("50.25"), false);
   });
 

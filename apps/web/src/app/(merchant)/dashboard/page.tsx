@@ -10,7 +10,7 @@ export default function DashboardPage() {
     <div className="[&>.page-header]:mb-8">
       <PageHeader
         title="资金总览"
-        description="先核对转账申报，再查看已确认的模拟到账。"
+        description="核对银行转账申报，查看已确认到账和模拟结算。"
         action={<Link href="/payment-requests/new" className="action-link min-w-36">创建收款请求</Link>}
       />
       <MerchantDashboard />

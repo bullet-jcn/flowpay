@@ -14,6 +14,7 @@ type PaymentState =
 
 const actionClass = "action-link w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-65";
 const recoveryMessages: Record<string, string> = {
+  SEPOLIA_UNAVAILABLE: "暂时无法读取 Sepolia 链上状态。请稍后用同一笔交易重新核验。",
   SEPOLIA_TRANSACTION_REVERTED: "钱包交易执行失败。请先在区块浏览器查看交易结果。",
   SEPOLIA_TRANSFER_MISMATCH: "这笔交易的代币、地址或金额与收款请求不符，请核对钱包记录。",
   SEPOLIA_ORDER_REFERENCE_MISMATCH: "这笔转账缺少本单的订单编号，或属于另一张收款单。请核对钱包记录并联系商户。",

@@ -1,4 +1,5 @@
-import express, { type Request, type Response } from "express";
+import { randomUUID } from "node:crypto";
+import express, { type ErrorRequestHandler, type Request, type Response } from "express";
 import { isHash } from "viem";
 import { prisma } from "./db.ts";
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
@@ -16,6 +17,21 @@ import { isPositiveUsdcAmount } from "./sepolia-usdc.ts";
 import { demoUsdSettlementSelect, serializeDemoUsdQuote } from "./demo-usd-settlement.ts";
 
 const app = express();
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const requestId = randomUUID();
+  const startedAt = performance.now();
+  res.set("X-Request-Id", requestId);
+  res.on("finish", () => {
+    if (res.statusCode < 500) return;
+    console.error(JSON.stringify({
+      event: "http_request_failed", requestId, method: req.method,
+      route: req.route?.path ?? "unmatched", status: res.statusCode,
+      durationMs: Math.round(performance.now() - startedAt),
+    }));
+  });
+  next();
+});
 
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
@@ -27,6 +43,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/health/ready", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     await prisma.$queryRaw`SELECT 1`;
 
@@ -149,7 +166,7 @@ async function merchantTransactionsHandler(req: Request<{ companyId: string }>, 
       return;
     }
 
-    res.set("Content-Disposition", 'attachment; filename="flowpay-demo-usd-receipts.csv"');
+    res.set("Content-Disposition", 'attachment; filename="flowpay-demo-receipts.csv"');
     res.type("text/csv").send(csv);
     return;
   }
@@ -222,7 +239,7 @@ app.get("/api/v1/companies/:companyId/payment-requests", async (req, res) => {
 app.post(
   "/api/v1/companies/:companyId/payment-requests",
   express.json(),
-  async (req, res) => {
+  async (req, res, next) => {
     const session = await requireSession(req, res);
     if (!session) return;
 
@@ -328,8 +345,7 @@ app.post(
 
       res.status(201).json({ id: existing.id });
     } catch (error) {
-      console.error("Failed to create a payment request", error);
-      res.status(500).json({ code: "INTERNAL_ERROR" });
+      next(error);
     }
   },
 );
@@ -452,8 +468,12 @@ async function publicPaymentHandler(req: Request<{ token: string }>, res: Respon
 app.get("/api/v1/public/pay/:token", publicPaymentHandler);
 app.post("/api/v1/public/pay/:token/report-transfer", publicPaymentHandler);
 
-app.post("/api/v1/public/pay/:token/verify-usdc", express.json({ limit: "1kb" }), async (req, res) => {
+function publicPaymentHeaders(_req: Request, res: Response, next: () => void) {
   setPublicPaymentHeaders(res);
+  next();
+}
+
+app.post<{ token: string }>("/api/v1/public/pay/:token/verify-usdc", publicPaymentHeaders, express.json({ limit: "1kb" }), async (req, res) => {
   if (!isPaymentToken(req.params.token)) {
     res.status(404).json({ code: "PAYMENT_LINK_NOT_FOUND" });
     return;
@@ -466,5 +486,14 @@ app.post("/api/v1/public/pay/:token/verify-usdc", express.json({ limit: "1kb" })
   const result = await confirmSepoliaCheckout(req.params.token, txHash);
   res.status(result.status).json(result.body);
 });
+
+const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+
+  const codes: Record<number, string> = { 400: "INVALID_REQUEST", 413: "PAYLOAD_TOO_LARGE", 415: "UNSUPPORTED_MEDIA_TYPE" };
+  const code = codes[error.status] ?? "INTERNAL_ERROR";
+  res.status(code === "INTERNAL_ERROR" ? 500 : error.status).json({ code, requestId: res.get("X-Request-Id") });
+};
+app.use(errorHandler);
 
 export { app };
