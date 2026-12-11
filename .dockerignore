@@ -1,0 +1,13 @@
+.git
+.vscode
+**/.agents
+**/.env*
+**/node_modules
+**/.next
+**/dist
+**/*.tsbuildinfo
+**/next-env.d.ts
+**/*.pem
+**/*.log
+apps/api/src/generated/prisma
+docs/assets

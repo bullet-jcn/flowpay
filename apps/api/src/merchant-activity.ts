@@ -1,6 +1,7 @@
 import { demoBank } from "./bank-transfers.ts";
 import { prisma } from "./db.ts";
 import type { Prisma } from "./generated/prisma/client.ts";
+import { sepoliaUsdc } from "./sepolia-usdc.ts";
 
 export function merchantActivityScope(companyId: string, userId: string) {
   return {
@@ -36,20 +37,26 @@ export function parseActivityDates(from: unknown, to: unknown): ActivityDates | 
 }
 
 const confirmedReceiptSelect = {
-  id: true, paymentRequestId: true, amount: true, currency: true, confirmedAt: true,
+  id: true, paymentRequestId: true, amount: true, currency: true, confirmedAt: true, provider: true,
+  settlement: { select: { currency: true, netAmount: true } },
 } satisfies Prisma.PaymentSelect;
 type ConfirmedReceipt = Prisma.PaymentGetPayload<{ select: typeof confirmedReceiptSelect }>;
 
 function serializeReceipt(receipt: ConfirmedReceipt) {
-  if (receipt.amount === null || receipt.confirmedAt === null) throw new Error("Confirmed receipt is incomplete");
-  return { ...receipt, amount: receipt.amount.toFixed(), confirmedAt: receipt.confirmedAt.toISOString() };
+  const { amount, confirmedAt, settlement, ...payment } = receipt;
+  if (amount === null || confirmedAt === null) throw new Error("Confirmed receipt is incomplete");
+  return {
+    ...payment,
+    amount: amount.toFixed(),
+    confirmedAt: confirmedAt.toISOString(),
+    settlement: settlement ? { currency: settlement.currency, netAmount: settlement.netAmount.toFixed() } : null,
+  };
 }
 
 function confirmedPayments(scope: ActivityScope, dates: ActivityDates = {}): Prisma.PaymentWhereInput {
   return {
     paymentRequest: scope,
-    provider: demoBank,
-    currency: "USD",
+    OR: [{ provider: demoBank, currency: "USD" }, { provider: sepoliaUsdc, currency: "USDC" }],
     status: "CONFIRMED",
     confirmedAt: { not: null, ...dates },
   };
@@ -68,8 +75,18 @@ function readReceipts(where: Prisma.PaymentWhereInput, take: number, skip = 0) {
 export async function readMerchantDashboard(scope: ActivityScope) {
   const confirmed = confirmedPayments(scope);
   const pending = { provider: demoBank, currency: "USD", status: "PENDING" } satisfies Prisma.PaymentWhereInput;
-  const [totals, pendingRequestCount, pendingTransfers, recentPayments] = await prisma.$transaction([
-    prisma.payment.aggregate({ where: confirmed, _sum: { amount: true }, _count: { _all: true } }),
+  const [bankReceipts, sepoliaReceipts, usdSettlements, pendingRequestCount, pendingTransfers, recentPayments] = await prisma.$transaction([
+    prisma.payment.aggregate({
+      where: { ...confirmed, provider: demoBank }, _sum: { amount: true }, _count: { _all: true },
+    }),
+    prisma.payment.aggregate({
+      where: { ...confirmed, provider: sepoliaUsdc },
+      _sum: { amount: true }, _count: { _all: true },
+    }),
+    prisma.settlement.aggregate({
+      where: { currency: "USD", payment: { ...confirmed, provider: sepoliaUsdc } },
+      _sum: { netAmount: true }, _count: { _all: true },
+    }),
     prisma.paymentRequest.count({ where: { ...scope, payments: { some: pending } } }),
     prisma.payment.findMany({
       where: { ...pending, paymentRequest: scope },
@@ -81,8 +98,12 @@ export async function readMerchantDashboard(scope: ActivityScope) {
   ], { isolationLevel: "RepeatableRead" });
 
   return {
-    confirmedAmount: totals._sum.amount?.toFixed() ?? "0",
-    confirmedPaymentCount: totals._count._all,
+    confirmedAmount: bankReceipts._sum.amount?.toFixed() ?? "0",
+    confirmedPaymentCount: bankReceipts._count._all,
+    confirmedUsdcAmount: sepoliaReceipts._sum.amount?.toFixed() ?? "0",
+    confirmedUsdcCount: sepoliaReceipts._count._all,
+    demoUsdNetAmount: usdSettlements._sum.netAmount?.toFixed() ?? "0",
+    demoUsdSettlementCount: usdSettlements._count._all,
     pendingRequestCount,
     recentPayments: recentPayments.map(serializeReceipt),
     pendingTransfers: pendingTransfers.map(({ id, reportedAt, paymentRequest }) => ({
@@ -112,10 +133,11 @@ export async function exportMerchantTransactions(scope: ActivityScope, dates: Ac
   const rows = await readReceipts(confirmedPayments(scope, dates), maxExportRows + 1);
   if (rows.length > maxExportRows) return null;
 
-  const heading = ["付款记录编号", "收款请求编号", "确认到账时间 (UTC)", "币种", "金额", "类型"];
+  const heading = ["付款记录编号", "收款请求编号", "确认到账时间 (UTC)", "到账币种", "到账金额", "类型", "模拟结算币种", "模拟净结算额"];
   const values = rows.map((record) => {
-    const { id, paymentRequestId, amount, currency, confirmedAt } = serializeReceipt(record);
-    return [id, paymentRequestId, confirmedAt, currency, amount, "模拟银行到账"];
+    const { id, paymentRequestId, amount, currency, confirmedAt, provider, settlement } = serializeReceipt(record);
+    const label = provider === sepoliaUsdc ? "Sepolia 测试网到账" : "模拟银行到账";
+    return [id, paymentRequestId, confirmedAt, currency, amount, label, settlement?.currency ?? "", settlement?.netAmount ?? ""];
   });
   return `\uFEFF${[heading, ...values].map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

@@ -35,7 +35,7 @@ export function MerchantTransactions() {
   const endpoint = collection + queryString(filters, page);
   const exportEndpoint = `${collection}/export${queryString(filters)}`;
   return (
-    <section className="min-w-0" aria-label="模拟银行到账流水">
+    <section className="min-w-0" aria-label="到账与模拟结算流水">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <TransactionFilters key={queryString(filters)} filters={filters} />
         <ExportButton key={exportEndpoint} endpoint={exportEndpoint} />
@@ -91,7 +91,7 @@ function ExportButton({ endpoint }: { endpoint: string }) {
     setError("");
 
     try {
-      const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
       if (controller.signal.aborted) return;
       if (response.status === 401) {
         router.replace("/login");
@@ -108,7 +108,7 @@ function ExportButton({ endpoint }: { endpoint: string }) {
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "flowpay-demo-usd-receipts.csv";
+      link.download = "flowpay-demo-receipts.csv";
       document.body.append(link);
       link.click();
       link.remove();
@@ -140,7 +140,7 @@ function TransactionResults({ endpoint, filters }: { endpoint: string; filters: 
   const pageHref = (number: number) => `/transactions${queryString(filters, number)}`;
   return (
     <>
-      <ConfirmedReceiptTable rows={transactions} emptyMessage="当前日期范围没有模拟到账记录。" />
+      <ConfirmedReceiptTable rows={transactions} emptyMessage="当前日期范围没有已确认的到账记录。" />
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">第 {page} 页 · 每页 {pageSize} 条</p>
         <nav className="flex flex-wrap gap-2" aria-label="资金流水分页">

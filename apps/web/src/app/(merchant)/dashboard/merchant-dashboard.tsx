@@ -11,6 +11,10 @@ import {
 type DashboardData = {
   confirmedAmount: string;
   confirmedPaymentCount: number;
+  confirmedUsdcAmount: string;
+  confirmedUsdcCount: number;
+  demoUsdNetAmount: string;
+  demoUsdSettlementCount: number;
   pendingRequestCount: number;
   recentPayments: ConfirmedReceipt[];
   pendingTransfers: { id: string; reportedAt: string; paymentRequestId: string; requestedAmount: string }[];
@@ -29,20 +33,20 @@ function DashboardContent({ companyId }: { companyId: string }) {
   const { state, reload } = useMerchantActivity<DashboardData>(`/api/v1/companies/${encodeURIComponent(companyId)}/dashboard`);
   if (state.status !== "ready") return <ActivityFeedback status={state.status} reload={reload} />;
 
-  const { confirmedAmount, confirmedPaymentCount, pendingRequestCount, recentPayments, pendingTransfers } = state.data;
+  const {
+    confirmedAmount, confirmedPaymentCount, confirmedUsdcAmount, confirmedUsdcCount,
+    demoUsdNetAmount, demoUsdSettlementCount, pendingRequestCount, recentPayments, pendingTransfers,
+  } = state.data;
   return (
     <div className="grid min-w-0 gap-6 lg:gap-8">
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
         <section className={`${summaryCardClass} border-[#123a2e] bg-[#123a2e] text-white`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">模拟 USDC 账户</h2>
-            <span className="rounded-full bg-brand-soft px-4 py-1 text-xs font-medium text-[#00664f]">待接入</span>
-          </div>
-          <p className="mt-6 flex items-baseline gap-3 lg:mt-7">
-            <span className="text-[clamp(2rem,3vw,2.5rem)] leading-tight font-semibold" aria-label="暂无数据">—</span>
+          <h2 className="text-base font-semibold">Sepolia 测试网 USDC</h2>
+          <p className="mt-6 flex flex-wrap items-baseline gap-x-3 lg:mt-7">
+            <span className="min-w-0 wrap-anywhere text-[clamp(2rem,3vw,2.5rem)] leading-tight font-semibold tabular-nums">{formatRequestedAmount(confirmedUsdcAmount)}</span>
             <span className="text-sm">USDC</span>
           </p>
-          <p className="mt-3 text-sm text-white/80">暂无模拟 USDC 结算数据。</p>
+          <p className="mt-3 text-sm text-white/80">累计链上确认到账 · {confirmedUsdcCount.toLocaleString("zh-CN")} 笔</p>
         </section>
         <section className={`${summaryCardClass} border-line bg-surface`}>
           <h2 className="text-base font-semibold">模拟银行 USD</h2>
@@ -77,8 +81,9 @@ function DashboardContent({ companyId }: { companyId: string }) {
             )}
           </section>
           <section className={`${attentionCardClass} self-stretch`}>
-            <h3 className="text-base font-semibold">结算状态</h3>
-            <p className="mt-3 text-sm text-muted">模拟结算待接入。</p>
+            <h3 className="text-base font-semibold">USDC 模拟净结算</h3>
+            <p className="mt-3 wrap-anywhere text-xl font-semibold tabular-nums">{formatRequestedAmount(demoUsdNetAmount)} USD</p>
+            <p className="mt-2 text-sm text-muted">已记录 {demoUsdSettlementCount.toLocaleString("zh-CN")} 笔模拟结算。</p>
           </section>
         </div>
       </section>
@@ -88,9 +93,9 @@ function DashboardContent({ companyId }: { companyId: string }) {
           <h2 className="text-lg font-semibold" id="recent-receipts-title">最近收款</h2>
           <Link href="/transactions" className="font-medium text-brand underline-offset-4 hover:underline">查看全部流水</Link>
         </div>
-        <ConfirmedReceiptTable rows={recentPayments} emptyMessage="当前企业暂无已确认的模拟到账。" showStatuses />
+        <ConfirmedReceiptTable rows={recentPayments} emptyMessage="当前企业暂无已确认的到账记录。" />
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted">到账金额按币种独立展示，仅汇总已确认的模拟到账。</p>
+          <p className="text-sm text-muted">按渠道分别汇总到账，模拟净结算单独展示。</p>
           <button className={activityButtonClass} type="button" onClick={reload}>刷新总览</button>
         </div>
       </section>

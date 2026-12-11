@@ -11,6 +11,8 @@ export type ConfirmedReceipt = {
   amount: string;
   currency: string;
   confirmedAt: string;
+  provider: "DEMO_BANK" | "SEPOLIA_USDC";
+  settlement: { currency: string; netAmount: string } | null;
 };
 
 type ActivityData<T> =
@@ -33,7 +35,9 @@ export function useMerchantActivity<T>(endpoint: string) {
 
     async function load() {
       try {
-        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(endpoint, {
+          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+        });
         if (controller.signal.aborted) return;
 
         if (response.status === 401) {
@@ -80,24 +84,21 @@ export function ActivityFeedback({ status, reload }: {
   );
 }
 
-export function ConfirmedReceiptTable({ rows, emptyMessage, showStatuses = false }: {
+export function ConfirmedReceiptTable({ rows, emptyMessage }: {
   rows: ConfirmedReceipt[];
   emptyMessage: string;
-  showStatuses?: boolean;
 }) {
   if (rows.length === 0) return <p role="status" className="border-y border-line bg-surface p-4 text-muted">{emptyMessage}</p>;
 
   return (
     <div className="overflow-x-auto">
-      <table role="table" aria-label="模拟到账记录" className="w-full text-left text-sm max-sm:block">
+      <table role="table" aria-label="到账与模拟结算记录" className="w-full text-left text-sm max-sm:block">
         <thead role="rowgroup" className="text-muted max-sm:sr-only">
           <tr role="row" className="[&_th]:px-4 [&_th]:py-3 [&_th]:font-medium">
             <th scope="col">关联收款请求</th>
             <th scope="col" className="text-right">已确认金额</th>
-            {showStatuses && <>
-              <th scope="col">到账状态</th>
-              <th scope="col">结算状态</th>
-            </>}
+            <th scope="col">渠道</th>
+            <th scope="col">模拟净结算</th>
             <th scope="col" className="text-right">确认时间（UTC+8）</th>
           </tr>
         </thead>
@@ -109,10 +110,13 @@ export function ConfirmedReceiptTable({ rows, emptyMessage, showStatuses = false
                 <p className="mt-1 break-all text-xs text-muted">{receipt.id}</p>
               </td>
               <td role="cell" className="text-right font-semibold whitespace-nowrap tabular-nums">{formatRequestedAmount(receipt.amount)} {receipt.currency}</td>
-              {showStatuses && <>
-                <td role="cell" className="whitespace-nowrap max-sm:text-xs"><span className="sr-only">到账状态：</span>已确认</td>
-                <td role="cell" className="whitespace-nowrap text-muted max-sm:text-right max-sm:text-xs"><span className="sr-only">结算状态：</span>待接入</td>
-              </>}
+              <td role="cell" className="whitespace-nowrap text-muted max-sm:text-xs">
+                {receipt.provider === "SEPOLIA_USDC" ? "Sepolia 测试网" : "模拟银行"}
+              </td>
+              <td role="cell" className="whitespace-nowrap text-muted tabular-nums max-sm:text-right max-sm:text-xs">
+                {receipt.settlement ? `${formatRequestedAmount(receipt.settlement.netAmount)} ${receipt.settlement.currency}` :
+                  receipt.provider === "SEPOLIA_USDC" ? "未记录" : "未模拟结算"}
+              </td>
               <td role="cell" className="whitespace-nowrap text-muted max-sm:col-span-2 max-sm:text-xs sm:text-right">
                 <time dateTime={receipt.confirmedAt}>{activityDateTime.format(new Date(receipt.confirmedAt))}</time>
               </td>
